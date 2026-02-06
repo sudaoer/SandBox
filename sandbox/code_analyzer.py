@@ -681,7 +681,7 @@ def extract_code_from_markdown(message: str, enable_auto_env: bool = False) -> t
         sandbox_env_name = SandboxEnvironment.RUST_RUNNER
     elif main_code_lang == 'c':
         main_code_lang = 'c'
-        sandbox_env_name = sandbox_env_name = SandboxEnvironment.C_RUNNER
+        sandbox_env_name  = SandboxEnvironment.C_RUNNER
     else:
         sandbox_env_name = None
 
