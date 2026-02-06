@@ -464,7 +464,7 @@ class DockerSandbox:
         self.sandbox_id = sandbox_id
         self.image_type = image_type
         self.working_dir = tempfile.mkdtemp(prefix=f"docker_sandbox_{sandbox_id}_")
-        self.container = None
+        self.container = None #没有用的，在这里加类型标记并不能让vscode提示出属性和方法
         self.allocated_port: Optional[int] = None
         self.commands = DockerSandboxCommands(self)
         self.files = DockerSandboxFiles(self)
@@ -650,48 +650,7 @@ class DockerSandbox:
 
             # Clean up working directory
             if os.path.exists(self.working_dir):
-                try:
-                    # Try to fix permissions on host side - be more aggressive
-                    try:
-                        import subprocess
-
-                        # First try to change ownership of directory itself
-                        subprocess.run(
-                            [
-                                "sudo",#？？？有必要sudo吗？
-                                "chown",
-                                "-R",
-                                f"{os.getuid()}:{os.getgid()}",
-                                self.working_dir,
-                            ],
-                            check=False,
-                            capture_output=True,
-                            timeout=10,
-                        )
-                        # Then fix permissions
-                        subprocess.run(
-                            ["chmod", "-R", "755", self.working_dir],
-                            check=False,
-                            capture_output=True,
-                            timeout=10,
-                        )
-                    except:
-                        pass
-
-                    shutil.rmtree(self.working_dir)
-                except Exception as e:
-                    # Try force removal with sudo
-                    try:
-                        import subprocess
-
-                        subprocess.run(
-                            ["sudo", "rm", "-rf", self.working_dir],
-                            check=False,
-                            capture_output=True,
-                            timeout=10,
-                        )
-                    except:
-                        pass
+                pass # tmp dir不删了，让这个脚本sudo运行rm我不放心，反正系统会定期清理tmp目录的
 
             # Unregister from global registry
             unregister_sandbox(self.sandbox_id)
@@ -764,10 +723,6 @@ def reuse_or_create_sandbox(
     sandbox_id: Optional[str] = None, image_type: str = "multi"
 ) -> DockerSandbox:
     """Create a new Docker sandbox (reuse not implemented for simplicity)."""
-    # Clean up excess sandboxes to prevent resource exhaustion
-    # cleanup_excess_sandboxes()
-
-    # Always create fresh containers for security and simplicity
     return create_sandbox(image_type)
 
 

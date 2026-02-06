@@ -23,19 +23,6 @@ from .prompts import (
     GENERAL_SANDBOX_INSTRUCTION,
 )
 
-# Import Python configuration
-try:
-    from .python_config import (
-        PYTHON_EXECUTABLE,
-        PYTHON_HTTP_SERVER_MODULE,
-        PIP_EXECUTABLE,
-    )
-except ImportError:
-    # Fallback if the config module is not available
-    PYTHON_EXECUTABLE = os.environ.get("PYTHON_EXECUTABLE", "python3.10")
-    PYTHON_HTTP_SERVER_MODULE = f"{PYTHON_EXECUTABLE} -m http.server"
-    PIP_EXECUTABLE = f"{PYTHON_EXECUTABLE} -m pip"
-
 
 class SandboxEnvironment(StrEnum):
     AUTO = "Auto"
