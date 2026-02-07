@@ -367,7 +367,7 @@ class DockerSandboxCommands:
         on_stdout=None,
         on_stderr=None,
         timeout: int = 120,
-    ):
+    ) -> CommandResult:
         """Run a command in the Docker container."""
         try:
             # Ensure container is healthy before running commands
@@ -399,7 +399,7 @@ class DockerSandboxCommands:
                     # Docker doesn't separate stdout/stderr in exec_run stream
                     # For simplicity, we'll treat all output as stdout
                     stdout_lines.append(line_str)
-                    if on_stdout:
+                    if on_stdout: #回调函数说是
                         on_stdout(line_str)
 
             # Get exit code
@@ -464,10 +464,12 @@ class DockerSandbox:
         self.sandbox_id = sandbox_id
         self.image_type = image_type
         self.working_dir = tempfile.mkdtemp(prefix=f"docker_sandbox_{sandbox_id}_")
-        self.container = None #没有用的，在这里加类型标记并不能让vscode提示出属性和方法
+        self.container = (
+            None  # 没有用的，在这里加类型标记并不能让vscode提示出属性和方法
+        )
         self.allocated_port: Optional[int] = None
-        self.commands = DockerSandboxCommands(self)
-        self.files = DockerSandboxFiles(self)
+        self.commands: DockerSandboxCommands = DockerSandboxCommands(self)
+        self.files: DockerSandboxFiles = DockerSandboxFiles(self)
         self.created_at = time.time()
         self.last_used_at = self.created_at
 
@@ -618,7 +620,6 @@ class DockerSandbox:
             # Stop and remove container
             if self.container:
                 # First fix permissions while container is still running
-                # 这有啥用？？
                 try:
                     self.container.exec_run(f"chown -R 1000:1000 /sandbox", user="root")
                     self.container.exec_run(f"chmod -R 755 /sandbox", user="root")
@@ -650,7 +651,7 @@ class DockerSandbox:
 
             # Clean up working directory
             if os.path.exists(self.working_dir):
-                pass # tmp dir不删了，让这个脚本sudo运行rm我不放心，反正系统会定期清理tmp目录的
+                pass  # tmp dir不删了，让这个脚本sudo运行rm我不放心，反正系统会定期清理tmp目录的
 
             # Unregister from global registry
             unregister_sandbox(self.sandbox_id)

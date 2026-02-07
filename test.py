@@ -1,18 +1,50 @@
-import sandbox.docker_code_runner
+from openai import OpenAI
+
+def send_messages(messages):
+    response = client.chat.completions.create(
+        model="deepseek-chat",
+        messages=messages,
+        tools=tools
+    )
+    return response.choices[0].message
+import json
+with open("config.json", "r") as f:
+    config = json.load(f)
 
 
-# 加上r后vscode可能会将#号当成注释渲染，但是在字符串中#号是正常的字符，不会被当成注释。
-# 所以请忽略vscode的渲染，直接看字符串内容就好。
-C_CODE = r"""
-#include <stdio.h>
-int main() {
-    printf("Hello, World!\n");
-    return 0;
-}
-"""
-print(C_CODE)
+client = OpenAI(
+    api_key=config.get("openai-api-key"),
+    base_url="https://api.deepseek.com",
+)
 
-res = sandbox.docker_code_runner.run_c_code(C_CODE)
+tools = [
+    {
+        "type": "function",
+        "function": {
+            "name": "get_weather",
+            "description": "Get weather of a location, the user should supply a location first.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "location": {
+                        "type": "string",
+                        "description": "The city and state, e.g. San Francisco, CA",
+                    }
+                },
+                "required": ["location"]
+            },
+        }
+    },
+]
 
+messages = [{"role": "user", "content": "How's the weather in Hangzhou, Zhejiang?"}]
+message = send_messages(messages)
+print(f"User>\t {messages[0]['content']}")
 
-print(res)
+tool = message.tool_calls[0]
+print(tool)
+messages.append(message)
+
+messages.append({"role": "tool", "tool_call_id": tool.id, "content": "24℃"})
+message = send_messages(messages)
+print(f"Model>\t {message.content}")

@@ -1339,7 +1339,7 @@ if __name__ == "__main__":
     except Exception as e:
         return None
 
-
+#不觉得很蠢吗，明明有sandbox.files.write，非要用exec_run写文件，还要base64编码，真是醉了
 def run_c_code(
     code: str, existing_sandbox_id: str | None = None, timeout_seconds: int = 120
 ) -> tuple[str, str, list, str]:
