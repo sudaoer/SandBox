@@ -3,3 +3,5 @@
 !.pixi/config.toml
 __pycache__/
 *.json
+file_sandbox
+.vscode

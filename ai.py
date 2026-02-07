@@ -1,6 +1,12 @@
 from openai import OpenAI
 from sandbox import docker_sandbox_manager
 import json
+import httpx
+
+USE_PROXY = True
+HTTP_PROXY = "http://127.0.0.1:7890"
+
+_client = httpx.Client(proxy=HTTP_PROXY) if USE_PROXY else None
 
 
 # 拥有function call能力的agent，能够向沙箱写文件，执行命令，并获取输出结果
@@ -12,15 +18,21 @@ class Agent:
         self.model = model
         with open("config.json", "r") as f:
             config = json.load(f)
-        self.api_key = config.get("openai-api-key")
+        self.api_key = None
+        for item in config.get("endpoint-apikey-map", []):
+            if self.end_point in item.get("endpoint", []):
+                self.api_key = item["apikey"]
+                break
+        if self.api_key is None:
+            raise ValueError(f"No API key found for endpoint {self.end_point}")
 
-        self.openai_client = OpenAI(api_key=self.api_key, base_url=self.end_point)
+        self.openai_client = OpenAI(api_key=self.api_key, base_url=self.end_point, http_client=_client)
 
         self.sandbox: docker_sandbox_manager.DockerSandbox = (
-            docker_sandbox_manager.create_sandbox()
+            docker_sandbox_manager.create_sandbox("sandbox:260207.4")
         )
 
-        self.system_instruction = "You are an agent that can write files and run commands in a sandbox environment."
+        self.system_instruction = "你是一个AI智能助手。你有一个沙箱环境，可以向沙箱写文件，执行命令，并获取输出结果。请在有需要使用时再用。"
         self.message = None
         self.tools = [
             {
@@ -60,15 +72,39 @@ class Agent:
                         "required": ["command"],
                     },
                 },
-            },
+            },{
+                "type": "function",
+                "function": {
+                    "name": "run_as_root_command",
+                    "description": "Run a command as root in the sandbox environment. The stdout and stderr will be return. You should provide the command to run. We don't support interactive commands.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "command": {
+                                "type": "string",
+                                "description": "The command to run as root in the sandbox environment. For example, 'cat /etc/shadow' will show the content of /etc/shadow file.",
+                            }
+                        },
+                        "required": ["command"],
+                    },
+                },
+            }
         ]
 
     def write_file(self, file_path: str, content: str):
-        self.sandbox.files.write(file_path, content)
+        try:
+            self.sandbox.files.write(file_path, content)
+        except Exception as e:
+            self.run_as_root_command(f"chmod -R 666 /sandbox") # 修改权限后重试
+            self.sandbox.files.write(file_path, content)
         return f"File {file_path} written successfully."
 
     def run_command(self, command: str) -> tuple[str, str]:
         res = self.sandbox.commands.run(command)
+        return res.stdout, res.stderr
+    
+    def run_as_root_command(self, command: str) -> tuple[str, str]:
+        res = self.sandbox.commands.run(command, _user="root")
         return res.stdout, res.stderr
 
     def send_message(self, messages):
@@ -96,6 +132,10 @@ class Agent:
         elif tool_name == "run_command":
             command = tool_args["command"]
             stdout, stderr = self.run_command(command)
+            toolcall_result = f"stdout:\n{stdout}\nstderr:\n{stderr}"
+        elif tool_name == "run_as_root_command":
+            command = tool_args["command"]
+            stdout, stderr = self.run_as_root_command(command)
             toolcall_result = f"stdout:\n{stdout}\nstderr:\n{stderr}"
         else:
             raise ValueError(f"Unknown tool {tool_name}")
@@ -134,10 +174,21 @@ class Agent:
 
 
 def main():
-    agent = Agent()
-    agent.chat(
-        "请编写一个c程序，计算斐波那契数列的第10000项，并编译执行它，然后将结果返回给我。"
-    )
+    agent = Agent(end_point="https://openrouter.ai/api/v1", model="anthropic/claude-opus-4.6")
+    agent.chat("请编写一个解释执行riscv32im bin文件的c++程序，你应当编写多个文件并用make或者cmake进行构建，程序要求读入一个.bin riscv32im裸机程序，内部程序通过向指定内存地址写数据（mmio方式）进行输出，你需要自己设定模拟cpu的pc起始、内存大小、mmio地址等参数，并为自己编写的程序编译测试用例。你可以安装必要的软件包。")
+
+
+def test():
+    agent = Agent(end_point="https://openrouter.ai/api/v1", model="openai/gpt-5.2-codex")
+
+    commands = [
+        "id"
+    ]
+
+    for cmd in commands:
+        print(f"Running command: {cmd}")
+        stdout, stderr = agent.run_command(cmd)
+        print(f"stdout:\n{stdout}\nstderr:\n{stderr}")
 
 
 if __name__ == "__main__":

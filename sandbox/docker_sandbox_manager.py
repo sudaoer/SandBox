@@ -367,6 +367,7 @@ class DockerSandboxCommands:
         on_stdout=None,
         on_stderr=None,
         timeout: int = 120,
+        _user: str = "sandbox",
     ) -> CommandResult:
         """Run a command in the Docker container."""
         try:
@@ -382,11 +383,13 @@ class DockerSandboxCommands:
 
             # Execute command in the container
             exec_result = self.sandbox.container.exec_run(
-                f"bash -c 'cd {cwd} && {cmd}'",
+                cmd=f"/bin/bash -c '{cmd}'",
+                workdir=cwd,
                 stdout=True,
                 stderr=True,
+                privileged=True if _user == "root" else False,
                 stream=True,
-                user="sandbox",
+                user=_user,
             )
 
             stdout_lines = []
@@ -399,7 +402,7 @@ class DockerSandboxCommands:
                     # Docker doesn't separate stdout/stderr in exec_run stream
                     # For simplicity, we'll treat all output as stdout
                     stdout_lines.append(line_str)
-                    if on_stdout: #回调函数说是
+                    if on_stdout:  # 回调函数说是
                         on_stdout(line_str)
 
             # Get exit code
@@ -489,27 +492,36 @@ class DockerSandbox:
     def _ensure_image(self):
         """Ensure the required Docker image exists."""
         client = get_docker_client()
-        image_config = DOCKER_IMAGES[self.image_type]
+        image_config_name = (
+            DOCKER_IMAGES[self.image_type]
+            if self.image_type in DOCKER_IMAGES
+            else self.image_type
+        )
 
         try:
             # Check if image exists - no building, just verification
-            client.images.get(image_config.name)  # Check if image exists
+            client.images.get(image_config_name)  # Check if image exists
         except Exception as e:
-            error_msg = f"Docker image {image_config.name} not found. Please run 'python build_docker_images.py' first to build all required images."
+            error_msg = f"Docker image {image_config_name} not found. Please run 'python build_docker_images.py' first to build all required images."
             print(f"❌ {error_msg}")
             raise RuntimeError(error_msg)
 
     def _create_container(self):
         """Create and start the Docker container."""
         client = get_docker_client()
-        image_config = DOCKER_IMAGES[self.image_type]
+        # 允许用户直接指定image_type为自定义镜像名，兼容性更好
+        image_config_name = (
+            DOCKER_IMAGES[self.image_type].name
+            if self.image_type in DOCKER_IMAGES
+            else self.image_type
+        )
 
         try:
             # Gate container creations to avoid daemon overload
             _creation_semaphore.acquire()
             # Container configuration with reduced resource limits for parallel processing
             container_config = {
-                "image": image_config.name,
+                "image": image_config_name,
                 "detach": True,
                 "auto_remove": True,  # Automatically remove when stopped
                 "volumes": {self.working_dir: {"bind": "/sandbox", "mode": "rw"}},
