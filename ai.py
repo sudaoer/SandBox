@@ -2,6 +2,9 @@ from openai import OpenAI
 from sandbox import docker_sandbox_manager
 import json
 import httpx
+import os
+
+from openai.types.chat.chat_completion_message import ChatCompletionMessage
 
 USE_PROXY = True
 HTTP_PROXY = "http://127.0.0.1:7890"
@@ -31,24 +34,24 @@ class Agent:
         )
 
         self.sandbox: docker_sandbox_manager.DockerSandbox = (
-            docker_sandbox_manager.create_sandbox("sandbox:260207.4")
+            docker_sandbox_manager.create_sandbox("sandbox:260208.1")
         )
 
-        self.system_instruction = "你是一个AI智能助手。你有一个沙箱环境，沙箱的pwd固定为/sandbox，可以向沙箱写文件，执行命令，并获取输出结果。请在有需要使用时再用。"
+        self.system_instruction = "你是一个AI智能助手。你有一个沙箱环境，普通用户的用户名为sandbox，沙箱的pwd固定为/home/sandbox。每次执行命令是独立的，环境变量不会保存。可以向沙箱写文件，执行命令，并获取输出结果。请在有需要使用时再用。"
         self.message = None
         self.tools = [
             {
                 "type": "function",
                 "function": {
                     "name": "write_files",
-                    "description": "Write one or more files to the /sandbox in sandbox environment. You should provide the file names and contents and make sure the lengths of the two lists are the same. If you want write files more than one, you'd better zip the file names and contents together to make it clear which content corresponds to which file name. All file will be written to /sandbox/your_file_name, you can use commands to move them to other places if you want.",
+                    "description": "Write one or more files to the sandbox environment. You should provide the file names and contents and make sure the lengths of the two lists are the same. If you want write files more than one, you'd better zip the file names and contents together to make it clear which content corresponds to which file name.",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "file_names": {
+                            "file_paths": {
                                 "type": "array",
                                 "items": {"type": "string"},
-                                "description": "The names of the files to write in the sandbox environment.",
+                                "description": "The paths of the files to write in the sandbox environment.",
                             },
                             "contents": {
                                 "type": "array",
@@ -82,23 +85,24 @@ class Agent:
                 },
             },
         ]
-        self.last_output: None | tuple[str, str] = None
 
-    #我看还是上docker cp，不挂载比较好
-    def write_files(self, file_names: list[str], contents: list[str]) -> str:
-        #不管怎么样先把沙箱里的/sandbox chwon和chmod成666，省得权限问题导致写文件失败
-        self.run_command("chmod -R 666 /sandbox", as_root=True)
-        self.run_command("chown -R sandbox:sandbox /sandbox", as_root=True)
-        if len(file_names) != len(contents):
-            return f"Error: len(file_names) != len(contents). Got {len(file_names)} and {len(contents)}."
+    # 先在主机端将文件写到/tmp/docker_sandbox_{sandbox_id}_目录下，然后在沙箱里用命令把文件从/sandbox移动到目标位置，这样可以避免权限问题导致写文件失败
+    def write_files(self, file_paths: list[str], contents: list[str]) -> str:
+        if type(file_paths) != list or type(contents) != list:
+            return f"Error: file_paths and contents should be lists. Got {type(file_paths)} and {type(contents)}. No file is written."
+        
+        if len(file_paths) != len(contents):
+            return f"Error: len(file_paths) != len(contents). Got {len(file_paths)} and {len(contents)}. No file is written."
+        for path, content in zip(file_paths, contents):
+            filename = os.path.basename(path)
+            self.sandbox.files.write(filename, content)
 
-        for name in file_names:
-            if "/" in name or "\\" in name:
-                return f"Error: file name should not contain / or \\. Got {name}."
+            bare_path = os.path.dirname(path)
+            if bare_path:
+                self.sandbox.commands.run(f"mkdir -p {bare_path}")
+            self.sandbox.commands.run(f"mv /sandbox/{filename} {path}")
 
-        for name, content in zip(file_names, contents):
-            self.sandbox.files.write(name, content)
-        return f"Files {file_names} written successfully."
+        return f"Files {file_paths} written successfully."
 
     def run_command(self, command: str, as_root: bool = False) -> tuple[str, str]:
         if as_root:
@@ -120,23 +124,28 @@ class Agent:
         return response.choices[0].message
 
     # 处理单次工具调用，返回工具调用的结果
-    def handle_tool_calls(self, message):
+    def handle_tool_calls(self, message:ChatCompletionMessage):
         if not message.tool_calls:
             return None
+        
+        if len(message.tool_calls) > 1:
+            raise ValueError("Only one tool call is supported at a time.")
         tool = message.tool_calls[0]
         tool_name = tool.function.name
         tool_args = tool.function.arguments
 
-        print(f"ToolCall>\t name: {tool_name}, args: {tool_args}")
+        #print(f"ToolCall>\t name: {tool_name}, args: {tool_args}")
         try:
-            tool_args = json.loads(tool_args) if isinstance(tool_args, str) else tool_args
+            tool_args = (
+                json.loads(tool_args) if isinstance(tool_args, str) else tool_args
+            )
         except json.JSONDecodeError as e:
             return f"Error decoding JSON arguments: {e}"
         toolcall_result = ""
         if tool_name == "write_files":
-            file_names = tool_args["file_names"]
+            file_paths = tool_args["file_paths"]
             contents = tool_args["contents"]
-            toolcall_result = self.write_files(file_names, contents)
+            toolcall_result = self.write_files(file_paths, contents)
         elif tool_name == "run_command":
             command = tool_args["command"]
             as_root = tool_args.get("as_root", False)
@@ -178,27 +187,35 @@ class Agent:
         return msg.content
 
 
+END_POINT = "https://api.deepseek.com"
+MODEL = "deepseek-chat"
+
 def main():
-    agent = Agent(
-        end_point="https://openrouter.ai/api/v1", model="openai/gpt-5.2-codex"
-    )
+    agent = Agent(end_point=END_POINT, model=MODEL)
     agent.chat(
         "请编写一个解释执行riscv32im bin文件的c++程序，你应当编写多个文件并用make或者cmake进行构建，程序要求读入一个.bin riscv32im裸机程序，内部程序通过向指定内存地址写数据（mmio方式）进行输出，你需要自己设定模拟cpu的pc起始、内存大小、mmio地址等参数，并为自己编写的程序编译测试用例。你可以安装必要的软件包。"
     )
 
+    print("Docker id is:", agent.sandbox.container.id)
+    print("You can exec into the sandbox with:")
+    print(f"docker exec -it {agent.sandbox.container.short_id} /bin/bash")
+
 
 def test():
-    agent = Agent(
-        end_point="https://openrouter.ai/api/v1", model="openai/gpt-5.2-codex"
-    )
+    agent = Agent(end_point=END_POINT, model=MODEL)
 
-    commands = ["id"]
+    agent.write_files(["/home/sandbox/123123123/test.txt"], ["Hello, sandbox!"])
+
+    commands = ["id", "ls", "cat 123123123/test.txt"]
 
     for cmd in commands:
         print(f"Running command: {cmd}")
         stdout, stderr = agent.run_command(cmd)
         print(f"stdout:\n{stdout}\nstderr:\n{stderr}")
 
-
+import sys
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) > 1 and sys.argv[1] == "test":
+        test()
+    else:
+        main()

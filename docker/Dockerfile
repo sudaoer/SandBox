@@ -27,6 +27,6 @@ RUN userdel -r $(getent group 1000 | cut -d: -f1) && \
 RUN mkdir -p /sandbox && chown -R sandbox:sandbox /sandbox
 
 USER sandbox
-WORKDIR /sandbox
+WORKDIR /home/sandbox
 #设置默认命令
 CMD ["/bin/bash"]

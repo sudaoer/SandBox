@@ -379,7 +379,7 @@ class DockerSandboxCommands:
                 self.sandbox.ensure_running()
             self.sandbox.mark_used()
             if cwd is None:
-                cwd = "/sandbox"
+                cwd = "/home/sandbox"
 
             # Execute command in the container
             exec_result = self.sandbox.container.exec_run(
@@ -446,7 +446,7 @@ class DockerSandboxFiles:
 
         # Fix permissions - make writable by everyone (safe for temp dir)
         try:
-            os.chmod(full_path, 0o666)
+            os.chmod(full_path, 0o777)
         except (OSError, PermissionError):
             pass
 
@@ -459,17 +459,15 @@ class CommandResult:
         self.stdout = stdout
         self.stderr = stderr
 
-
+from docker.models.containers import Container
 class DockerSandbox:
     """A Docker-based sandbox for secure code execution."""
-
+    container: Optional[Container]
     def __init__(self, sandbox_id: str, image_type: str = "multi"):
         self.sandbox_id = sandbox_id
         self.image_type = image_type
         self.working_dir = tempfile.mkdtemp(prefix=f"docker_sandbox_{sandbox_id}_")
-        self.container = (
-            None  # 没有用的，在这里加类型标记并不能让vscode提示出属性和方法
-        )
+        self.container: Optional[Container] = None
         self.allocated_port: Optional[int] = None
         self.commands: DockerSandboxCommands = DockerSandboxCommands(self)
         self.files: DockerSandboxFiles = DockerSandboxFiles(self)
@@ -525,7 +523,7 @@ class DockerSandbox:
                 "detach": True,
                 "auto_remove": True,  # Automatically remove when stopped
                 "volumes": {self.working_dir: {"bind": "/sandbox", "mode": "rw"}},
-                "working_dir": "/sandbox",
+                "working_dir": "/home/sandbox",
                 "user": "sandbox",  # Back to original sandbox user
                 "network_mode": "bridge",  # Allow network access but isolated
                 "mem_limit": "512m",  # Reduced from 1g to 512m for parallel processing
