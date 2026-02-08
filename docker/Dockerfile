@@ -11,7 +11,8 @@ RUN apt update && apt install -y \
     curl \
     git \
     ninja-build \
-    sudo 
+    sudo \
+    tree
 
 #创建/sandbox
 RUN mkdir -p /sandbox

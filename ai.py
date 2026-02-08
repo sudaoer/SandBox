@@ -8,7 +8,7 @@ import logging
 from openai.types.chat.chat_completion_message import ChatCompletionMessage
 from typing import Any
 
-IMAGE_NAME = "sandbox:260208.3"
+IMAGE_NAME = "sandbox:260208.4"
 USE_PROXY = True
 HTTP_PROXY = "http://127.0.0.1:7890"
 
@@ -16,8 +16,12 @@ _client = httpx.Client(proxy=HTTP_PROXY) if USE_PROXY else None
 
 # 删除root logger的所有handler避免重复输出日志
 logging.getLogger().handlers.clear()
+
+# 日志的时间格式设置为HH:MM:SS，日志级别设置为WARNING，日志格式设置为时间-日志级别-消息
 logging.basicConfig(
-    level=logging.WARNING, format="%(asctime)s - %(levelname)s - %(message)s"
+    level=logging.WARNING,
+    format="%(asctime)s - %(levelname)s - %(message)s",
+    datefmt="%H:%M:%S",
 )
 
 logger = logging.getLogger(__name__)
@@ -25,7 +29,9 @@ logger.setLevel(logging.DEBUG)
 os.makedirs("logs", exist_ok=True)
 logger.addHandler(logging.FileHandler(f"logs/agent{time.strftime('%Y%m%d%H%M%S')}.log"))
 # 设置logger的格式
-formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
+formatter = logging.Formatter(
+    "%(asctime)s - %(levelname)s - %(message)s", datefmt="%H:%M:%S"
+)
 for handler in logger.handlers:
     handler.setFormatter(formatter)
 
@@ -130,17 +136,34 @@ class Agent:
             self.run_command(f"mkdir -p {bare_path}")
         self.run_command(f"mv /sandbox/{filename} {file_path}")
 
+        
+
         return f"File {file_path} written successfully."
 
     def run_command(self, command: str, as_root: bool = False) -> tuple[str, str]:
+
+        tree_res = self.sandbox.commands.run("tree")
+        debug(f"Sandbox file system:\n{tree_res.stdout}")
+
         debug(f"Run command: \"{command}\" as {'root' if as_root else 'sandbox'}")
         if as_root:
             res = self.sandbox.commands.run(command, _user="root")
         else:
             res = self.sandbox.commands.run(command)
-        debug(
-            f"Command result {"\nstdout:\n" if res.stdout != "" else ""}{res.stdout[:100]}{"\nstderr:\n" if res.stderr != "" else ""}{res.stderr[:100]}{"is empty" if res.stdout == "" and res.stderr == "" else ""}"
-        )
+        #debug输出stdout和stderr，如果stdout和stderr都为空则输出"is empty"
+        debug_msg = "Command result "
+        if res.stdout and res.stdout != "":
+            debug_msg += f"stdout:\n{res.stdout}\n"
+        if res.stderr and res.stderr != "":
+            debug_msg += f"stderr:\n{res.stderr}\n"
+        if debug_msg == "Command result ":
+            debug_msg += "is empty."
+        
+        debug(debug_msg)
+
+        tree_res = self.sandbox.commands.run("tree")
+        debug(f"Sandbox file system:\n{tree_res.stdout}")
+
         return (res.stdout, res.stderr)
 
     def send_message(self, messages) -> ChatCompletionMessage:
