@@ -43,23 +43,21 @@ class Agent:
             {
                 "type": "function",
                 "function": {
-                    "name": "write_files",
-                    "description": "Write one or more files to the sandbox environment. You should provide the file names and contents and make sure the lengths of the two lists are the same. If you want write files more than one, you'd better zip the file names and contents together to make it clear which content corresponds to which file name.",
+                    "name": "write_file",
+                    "description": "Write one file to the sandbox environment. You should provide the file name and content.",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "file_paths": {
-                                "type": "array",
-                                "items": {"type": "string"},
-                                "description": "The paths of the files to write in the sandbox environment.",
+                            "file_path": {
+                                "type": "string",
+                                "description": "The path of the file to write in the sandbox environment.",
                             },
-                            "contents": {
-                                "type": "array",
-                                "items": {"type": "string"},
-                                "description": "The contents to write to the files.",
+                            "content": {
+                                "type": "string",
+                                "description": "The contents to write to the file.",
                             },
                         },
-                        "required": ["file_paths", "contents"],
+                        "required": ["file_path", "content"],
                     },
                 },
             },
@@ -87,22 +85,19 @@ class Agent:
         ]
 
     # 先在主机端将文件写到/tmp/docker_sandbox_{sandbox_id}_目录下，然后在沙箱里用命令把文件从/sandbox移动到目标位置，这样可以避免权限问题导致写文件失败
-    def write_files(self, file_paths: list[str], contents: list[str]) -> str:
-        if type(file_paths) != list or type(contents) != list:
-            return f"Error: file_paths and contents should be lists. Got {type(file_paths)} and {type(contents)}. No file is written."
+    def write_file(self, file_path: str, content: str) -> str:
+        if type(file_path) != str or type(content) != str:
+            return f"Error: file_path and content should be strings. Got {type(file_path)} and {type(content)}. No file is written."
         
-        if len(file_paths) != len(contents):
-            return f"Error: len(file_paths) != len(contents). Got {len(file_paths)} and {len(contents)}. No file is written."
-        for path, content in zip(file_paths, contents):
-            filename = os.path.basename(path)
-            self.sandbox.files.write(filename, content)
+        filename = os.path.basename(file_path)
+        self.sandbox.files.write(filename, content)
 
-            bare_path = os.path.dirname(path)
-            if bare_path:
-                self.sandbox.commands.run(f"mkdir -p {bare_path}")
-            self.sandbox.commands.run(f"mv /sandbox/{filename} {path}")
+        bare_path = os.path.dirname(file_path)
+        if bare_path:
+            self.sandbox.commands.run(f"mkdir -p {bare_path}")
+        self.sandbox.commands.run(f"mv /sandbox/{filename} {file_path}")
 
-        return f"Files {file_paths} written successfully."
+        return f"File {file_path} written successfully."
 
     def run_command(self, command: str, as_root: bool = False) -> tuple[str, str]:
         if as_root:
@@ -111,11 +106,6 @@ class Agent:
             res = self.sandbox.commands.run(command)
         return res.stdout, res.stderr
 
-    def get_lastcommand_output(self):
-        if self.last_output is None:
-            return "No command has been run yet."
-        stdout, stderr = self.last_output
-        return f"stdout:\n{stdout}\nstderr:\n{stderr}"
 
     def send_message(self, messages):
         response = self.openai_client.chat.completions.create(
@@ -142,10 +132,10 @@ class Agent:
         except json.JSONDecodeError as e:
             return f"Error decoding JSON arguments: {e}"
         toolcall_result = ""
-        if tool_name == "write_files":
-            file_paths = tool_args["file_paths"]
-            contents = tool_args["contents"]
-            toolcall_result = self.write_files(file_paths, contents)
+        if tool_name == "write_file":
+            file_path = tool_args["file_path"]
+            content = tool_args["content"]
+            toolcall_result = self.write_file(file_path, content)
         elif tool_name == "run_command":
             command = tool_args["command"]
             as_root = tool_args.get("as_root", False)
@@ -204,7 +194,7 @@ def main():
 def test():
     agent = Agent(end_point=END_POINT, model=MODEL)
 
-    agent.write_files(["/home/sandbox/123123123/test.txt"], ["Hello, sandbox!"])
+    agent.write_file("/home/sandbox/123123123/test.txt", "Hello, sandbox!")
 
     commands = ["id", "ls", "cat 123123123/test.txt"]
 
