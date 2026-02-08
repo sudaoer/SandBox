@@ -480,6 +480,7 @@ class DockerSandbox:
 
     def _create_container(self):
         """Create and start the Docker container."""
+        logger.error("Creating Docker container for sandbox %s with image type %s", self.sandbox_id, self.image_type)
         client = get_docker_client()
         # 允许用户直接指定image_type为自定义镜像名，兼容性更好
         image_config_name = (
