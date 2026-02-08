@@ -118,12 +118,10 @@ class Agent:
 
     # 先在主机端将文件写到/tmp/docker_sandbox_{sandbox_id}_目录下，然后在沙箱里用命令把文件从/sandbox移动到目标位置，这样可以避免权限问题导致写文件失败
     def write_file(self, file_path: str, content: str) -> str:
-        debug(
-            f"Attempting to write file at path: {file_path} with content length: {len(content)}"
-        )
+
         if type(file_path) != str or type(content) != str:
             return f"Error: file_path and content should be strings. Got {type(file_path)} and {type(content)}. No file is written."
-
+        debug(f"Write file at path: {file_path} with content length: {len(content)}")
         filename = os.path.basename(file_path)
         self.sandbox.files.write(filename, content)
 
@@ -135,9 +133,7 @@ class Agent:
         return f"File {file_path} written successfully."
 
     def run_command(self, command: str, as_root: bool = False) -> tuple[str, str]:
-        debug(
-            f"Attempting to run command: {command} as {'root' if as_root else 'sandbox'}"
-        )
+        debug(f"Run command: \"{command}\" as {'root' if as_root else 'sandbox'}")
         if as_root:
             res = self.sandbox.commands.run(command, _user="root")
         else:
@@ -149,7 +145,7 @@ class Agent:
 
     def send_message(self, messages) -> ChatCompletionMessage:
         response = self.openai_client.chat.completions.create(
-            model=self.model, messages=messages, tools=self.tools
+            model=self.model, messages=messages, tools=self.tools, max_tokens=8192
         )
         return response.choices[0].message
 
@@ -164,7 +160,7 @@ class Agent:
         tool_name: str = tool.function.name
         tool_args_str: str = tool.function.arguments
 
-        # print(f"ToolCall>\t name: {tool_name}, args: {tool_args}")
+        info(f"ToolCall>\t {tool_name} with arguments {tool_args_str}")
         try:
             tool_args = json.loads(tool_args_str)
         except json.JSONDecodeError as e:
@@ -205,7 +201,7 @@ class Agent:
             toolcall_result = self.handle_tool_calls(msg)
             if toolcall_result is None:
                 break
-            info(f"ToolCall Result>\t {toolcall_result}")
+            info(f"Tool>\t {toolcall_result}")
             messages.append(
                 {
                     "role": "tool",
