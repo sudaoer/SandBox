@@ -4,4 +4,5 @@
 __pycache__/
 *.json
 file_sandbox
-.vscode
+logs
+!.vscode/settings.json

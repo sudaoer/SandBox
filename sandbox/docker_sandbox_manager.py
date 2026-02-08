@@ -9,19 +9,15 @@ import time
 import signal
 import threading
 import tempfile
-import shutil
 import socket
 import uuid
 import logging
 from typing import List, Optional, Dict, Any, Tuple
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import docker
-import threading
-import time
-import signal
 
 # Configure logging
-logging.basicConfig(level=logging.WARNING)
+
 logger = logging.getLogger(__name__)
 
 # Silence noisy urllib3 connection pool warnings
@@ -364,8 +360,6 @@ class DockerSandboxCommands:
         self,
         cmd: str,
         cwd: Optional[str] = None,
-        on_stdout=None,
-        on_stderr=None,
         timeout: int = 120,
         _user: str = "sandbox",
     ) -> CommandResult:
@@ -380,7 +374,7 @@ class DockerSandboxCommands:
             self.sandbox.mark_used()
             if cwd is None:
                 cwd = "/home/sandbox"
-
+            assert self.sandbox.container is not None, "Container is not available"
             # Execute command in the container
             exec_result = self.sandbox.container.exec_run(
                 cmd=f"/bin/bash -c '{cmd}'",
@@ -388,29 +382,18 @@ class DockerSandboxCommands:
                 stdout=True,
                 stderr=True,
                 privileged=True if _user == "root" else False,
-                stream=True,
+                demux=True,# Don't merge stdout and stderr, return as tuple
                 user=_user,
             )
 
-            stdout_lines = []
-            stderr_lines = []
-
-            # Stream output
-            for line in exec_result.output:
-                line_str = line.decode("utf-8", errors="ignore").rstrip()
-                if line_str:
-                    # Docker doesn't separate stdout/stderr in exec_run stream
-                    # For simplicity, we'll treat all output as stdout
-                    stdout_lines.append(line_str)
-                    if on_stdout:  # 回调函数说是
-                        on_stdout(line_str)
-
+            stdout, stderr = exec_result.output
+            #从bytes解码为字符串，忽略解码错误
+            stdout = stdout.decode("utf-8", errors="ignore") if stdout else ""
+            stderr = stderr.decode("utf-8", errors="ignore") if stderr else ""
             # Get exit code
             exit_code = exec_result.exit_code
 
-            return CommandResult(
-                exit_code, "\n".join(stdout_lines), "\n".join(stderr_lines)
-            )
+            return CommandResult(exit_code, stdout, stderr)
 
         except Exception as e:
             raise RuntimeError(f"Failed to run command: {e}")
@@ -421,20 +404,6 @@ class DockerSandboxFiles:
 
     def __init__(self, sandbox: "DockerSandbox"):
         self.sandbox = sandbox
-
-    def make_dir(self, path: str):
-        """Create a directory in the sandbox."""
-        # Create directory on host side with proper permissions
-        full_path = os.path.join(self.sandbox.working_dir, path)
-        os.makedirs(full_path, exist_ok=True)
-
-        # Fix permissions for the sandbox user
-        try:
-            os.chown(full_path, 1000, 1000)
-            os.chmod(full_path, 0o755)
-        except (OSError, PermissionError):
-            # If we can't change ownership, at least make it accessible
-            os.chmod(full_path, 0o777)
 
     def write(self, path: str, content: str):
         """Write content to a file in the sandbox."""
@@ -459,10 +428,15 @@ class CommandResult:
         self.stdout = stdout
         self.stderr = stderr
 
+
 from docker.models.containers import Container
+
+
 class DockerSandbox:
     """A Docker-based sandbox for secure code execution."""
+
     container: Optional[Container]
+
     def __init__(self, sandbox_id: str, image_type: str = "multi"):
         self.sandbox_id = sandbox_id
         self.image_type = image_type
@@ -546,7 +520,7 @@ class DockerSandbox:
             import threading
 
             container_created = [False]
-            container_exception = [None]
+            container_exception = None
 
             def create_container():
                 try:
@@ -563,7 +537,8 @@ class DockerSandbox:
 
                     container_created[0] = True
                 except Exception as e:
-                    container_exception[0] = e
+                    global container_exception
+                    container_exception = e
 
             # Run container creation in a thread with timeout
             thread = threading.Thread(target=create_container)
@@ -581,8 +556,8 @@ class DockerSandbox:
                     pass
                 raise RuntimeError("Container creation timed out after 60 seconds")
 
-            if container_exception[0]:
-                raise container_exception[0]
+            if container_exception:
+                raise container_exception
 
             if not container_created[0]:
                 raise RuntimeError("Container creation failed")
@@ -639,7 +614,7 @@ class DockerSandbox:
                 # Stop the container
                 try:
                     self.container.stop(timeout=5)
-                except Exception as e:
+                except Exception as _:
                     # Force kill if stop fails
                     try:
                         self.container.kill()
@@ -666,7 +641,7 @@ class DockerSandbox:
             # Unregister from global registry
             unregister_sandbox(self.sandbox_id)
 
-        except Exception as e:
+        except Exception as _:
             pass
 
     def mark_used(self):
@@ -681,7 +656,7 @@ def check_docker_health():
         client.ping()
 
         # Check if Docker daemon is responsive
-        containers = client.containers.list(limit=1)
+        client.containers.list(limit=1)
         return True
     except Exception:
         return False
@@ -760,7 +735,7 @@ def cleanup_excess_sandboxes(max_sandboxes: int = 5):
             try:
                 sandbox.kill()
                 return True
-            except Exception as e:
+            except Exception as _:
                 return False
 
         # Use reasonable number of workers for excess cleanup
@@ -799,18 +774,10 @@ def run_command_in_sandbox(
     stdouts: List[str] = []
     stderrs: List[str] = []
 
-    def on_stdout(message: str):
-        stdouts.append(message)
-
-    def on_stderr(message: str):
-        stderrs.append(message)
-
     try:
         command_result = sandbox.commands.run(
             cmd=command,
             cwd=working_directory,
-            on_stdout=on_stdout,
-            on_stderr=on_stderr,
             timeout=timeout,
         )
         if command_result and command_result.exit_code == 0:
@@ -823,7 +790,10 @@ def run_command_in_sandbox(
 
 
 def run_background_command_with_timeout(
-    sandbox: DockerSandbox, command: str, timeout: int = 30, custom_env: dict = None
+    sandbox: DockerSandbox,
+    command: str,
+    timeout: int = 30,
+    custom_env: Optional[dict[Any, Any]] = None,
 ) -> str:
 
     try:
@@ -840,8 +810,9 @@ def run_background_command_with_timeout(
             env_vars = " ".join([f"{k}={v}" for k, v in custom_env.items()])
             command = f"env {env_vars} {command}"
 
+        assert sandbox.container is not None, "Container is not available"
         # Run command in background
-        exec_result = sandbox.container.exec_run(
+        _ = sandbox.container.exec_run(
             f"bash -c 'cd /sandbox && nohup {command} > /tmp/bg_stdout.log 2> /tmp/bg_stderr.log & echo $! > /tmp/bg_pid.txt'",
             detach=True,
             user="sandbox",
@@ -857,6 +828,7 @@ def run_background_command_with_timeout(
 
         while time.time() - start_time < timeout:
             try:
+                assert sandbox.container is not None, "Container is not available"
                 # Check if process is still running
                 pid_result = sandbox.container.exec_run(
                     "cat /tmp/bg_pid.txt 2>/dev/null || echo ''", user="sandbox"
@@ -916,6 +888,7 @@ def install_python_dependencies(
             continue
 
         try:
+            assert sandbox.container is not None, "Container is not available"
             # Try uv pip first as sandbox user
             result = sandbox.container.exec_run(
                 f"uv pip install --python /opt/venv/bin/python {dep}", user="sandbox"
@@ -967,6 +940,7 @@ def install_npm_dependencies(
         # --legacy-peer-deps: Better peer dependency resolution
         # --force: Ensures installation even with conflicts
         deps_string = " ".join(valid_dependencies)
+        assert sandbox.container is not None, "Container is not available"
         result = sandbox.container.exec_run(
             f"npm install {deps_string} --save-exact --force --no-audit --no-fund",
             user="sandbox",
@@ -1005,6 +979,7 @@ def get_sandbox_app_url(sandbox: DockerSandbox, port: int) -> str:
     """Get the URL for a sandbox application."""
     # check the port is available in the container
     try:
+        assert sandbox.container is not None, "Container is not available"
         # Use curl to check if the port is responding
         result = sandbox.container.exec_run(
             f"curl -s --connect-timeout 1 --max-time 2 http://localhost:{port}",
@@ -1024,7 +999,7 @@ def get_sandbox_app_url(sandbox: DockerSandbox, port: int) -> str:
 
 def take_internal_screenshot(
     sandbox: DockerSandbox, port: int, screenshot_filename: str, wait_time: int = 5
-) -> str:
+) -> Optional[str]:
     """
     Take a screenshot from inside the Docker container using Playwright.
 
@@ -1143,7 +1118,7 @@ content = base64.b64decode('{encoded_script}').decode('utf-8')
 with open('{tmp_script_path}', 'w') as f:
     f.write(content)
 " """
-
+    assert sandbox.container is not None, "Container is not available"
     result = sandbox.container.exec_run(write_command, user="root")
 
     if result.exit_code != 0:
@@ -1166,6 +1141,7 @@ with open('{tmp_script_path}', 'w') as f:
         else:
             # Try to copy from container's /tmp to volume mount
             try:
+                assert sandbox.container is not None, "Container is not available"
                 # First check if file exists in /tmp
                 check_result = sandbox.container.exec_run(
                     f"ls -la /tmp/{screenshot_filename}", user="root"
@@ -1218,7 +1194,7 @@ with open('{tmp_script_path}', 'w') as f:
             pass
 
 
-def get_sandbox_stats() -> dict:
+def get_sandbox_stats() -> dict[str, int]:
     """Get statistics about active sandboxes."""
     with _sandbox_registry_lock:
         active_count = len(_active_sandboxes)

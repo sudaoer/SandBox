@@ -5,12 +5,13 @@ RUN apt update && apt install -y \
     build-essential \
     cmake \
     g++ \
+    clang \
     python3 \
     python3-pip \
     curl \
     git \
     ninja-build \
-    sudo
+    sudo 
 
 #创建/sandbox
 RUN mkdir -p /sandbox
