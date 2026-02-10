@@ -1,6 +1,6 @@
 import time
 from openai import OpenAI
-from sandbox import docker_sandbox_manager
+from mysandbox.sandbox import Sandbox
 import json
 import httpx
 import os
@@ -71,9 +71,7 @@ class Agent:
             api_key=self.api_key, base_url=self.end_point, http_client=_client
         )
 
-        self.sandbox: docker_sandbox_manager.DockerSandbox = (
-            docker_sandbox_manager.create_sandbox(IMAGE_NAME)
-        )
+        self.sandbox = Sandbox(IMAGE_NAME)
 
         self.system_instruction = "你是一个AI智能助手。你有一个沙箱环境，普通用户的用户名为sandbox，沙箱的pwd固定为/home/sandbox。每次执行命令是独立的，环境变量不会保存。可以向沙箱写文件，执行命令，并获取输出结果。请在有需要使用时再用。"
         self.message = None
@@ -124,47 +122,22 @@ class Agent:
 
     # 先在主机端将文件写到/tmp/docker_sandbox_{sandbox_id}_目录下，然后在沙箱里用命令把文件从/sandbox移动到目标位置，这样可以避免权限问题导致写文件失败
     def write_file(self, file_path: str, content: str) -> str:
-
-        if type(file_path) != str or type(content) != str:
-            return f"Error: file_path and content should be strings. Got {type(file_path)} and {type(content)}. No file is written."
-        debug(f"Write file at path: {file_path} with content length: {len(content)}")
-        filename = os.path.basename(file_path)
-        self.sandbox.files.write(filename, content)
-
-        bare_path = os.path.dirname(file_path)
-        if bare_path:
-            self.run_command(f"mkdir -p {bare_path}")
-        self.run_command(f"mv /sandbox/{filename} {file_path}")
-
-        
-
-        return f"File {file_path} written successfully."
+        ret = self.sandbox.write_file(file_path, content)
+        if ret:
+            debug(f"Write file {file_path} successfully.")
+            return "Write success"
+        else:
+            debug(f"Write file {file_path} failed.")
+            return "Write failed"
 
     def run_command(self, command: str, as_root: bool = False) -> tuple[str, str]:
-
-        tree_res = self.sandbox.commands.run("tree")
-        debug(f"Sandbox file system:\n{tree_res.stdout}")
-
-        debug(f"Run command: \"{command}\" as {'root' if as_root else 'sandbox'}")
-        if as_root:
-            res = self.sandbox.commands.run(command, _user="root")
-        else:
-            res = self.sandbox.commands.run(command)
-        #debug输出stdout和stderr，如果stdout和stderr都为空则输出"is empty"
-        debug_msg = "Command result "
-        if res.stdout and res.stdout != "":
-            debug_msg += f"stdout:\n{res.stdout}\n"
-        if res.stderr and res.stderr != "":
-            debug_msg += f"stderr:\n{res.stderr}\n"
-        if debug_msg == "Command result ":
-            debug_msg += "is empty."
-        
-        debug(debug_msg)
-
-        tree_res = self.sandbox.commands.run("tree")
-        debug(f"Sandbox file system:\n{tree_res.stdout}")
-
-        return (res.stdout, res.stderr)
+        exit_code, stdout, stderr = self.sandbox.run_command(command, as_root=as_root)
+        debug(f"Run command '{command}' with exit code {exit_code}.")
+        if stdout and stdout != "":
+            debug(f"stdout:\n{stdout}")
+        if stderr and stderr != "":
+            debug(f"stderr:\n{stderr}")
+        return stdout, stderr
 
     def send_message(self, messages) -> ChatCompletionMessage:
         response = self.openai_client.chat.completions.create(
@@ -249,9 +222,8 @@ def main():
         "请编写一个解释执行riscv32im bin文件的c++程序，你应当编写多个文件并用make或者cmake进行构建，程序要求读入一个.bin riscv32im裸机程序，内部程序通过向指定内存地址写数据（mmio方式）进行输出，你需要自己设定模拟cpu的pc起始、内存大小、mmio地址等参数，并为自己编写的程序编译测试用例。你可以安装必要的软件包。"
     )
     assert agent.sandbox.container is not None
-    print("Docker id is:", agent.sandbox.container.id)
     print("You can exec into the sandbox with:")
-    print(f"docker exec -it {agent.sandbox.container.short_id} /bin/bash")
+    print(f"docker exec -it {agent.sandbox.short_id()} /bin/bash")
 
 
 def test():
