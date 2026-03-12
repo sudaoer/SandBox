@@ -1,6 +1,9 @@
+if __name__ != "__main__":
+    raise ImportError("This module is not meant to be imported.")
+
 import time
 from openai import OpenAI
-from mysandbox.sandbox import Sandbox
+from sandbox import Sandbox
 import json
 import httpx
 import os
