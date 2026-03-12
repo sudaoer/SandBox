@@ -27,7 +27,7 @@ class Sandbox:
         print(f"Sandbox created with container ID: {self.container.id}")
 
     def run_command(
-        self, command: str, as_root=False, raw_command=False
+        self, command: str, as_root: bool = False, raw_command: bool = False
     ) -> tuple[int, str, str]:
         # 在容器内执行命令
         exec_log = self.container.exec_run(
