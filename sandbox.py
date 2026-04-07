@@ -1,6 +1,7 @@
 import docker
 import logging
-
+import pexpect
+import select
 _client = docker.from_env()
 logger = logging.getLogger(__name__)
 
@@ -19,12 +20,46 @@ class Sandbox:
             network="bridge",
             user="sandbox",
             working_dir="/home/sandbox",
-            security_opt=["no-new-privileges:true"],
-            cap_drop=["ALL"],
-            cap_add=["CHOWN", "SETUID", "SETGID"],
             read_only=False,
         )
+        assert self.container.id is not None
+        self.bash_shell = self.Shell(self.container.id)
         print(f"Sandbox created with container ID: {self.container.id}")
+
+    class Shell:
+        def __init__(self, container_id: str):
+            self.container_id = container_id
+            self.container_short_id = container_id[:12]
+            self.child = pexpect.spawn(
+                f"docker exec -it {self.container_id} /bin/bash -i", encoding="utf-8"
+            )
+            self.child.setecho(False)
+            self.child.sendline('export PS1=\"__PROMPT__$\"')
+            self.child.expect("__PROMPT__")
+            self.child.expect("__PROMPT__")
+            self.child.expect("__PROMPT__")
+
+        def clear_buffer(self):
+            while True:
+                r,_,_ = select.select([self.child.child_fd], [], [], 0)
+                if not r:
+                    break
+                try:
+                    self.child.read_nonblocking(size=1024, timeout=0)
+                except Exception:
+                    break
+
+        def send_command(self, command: str) -> str:
+            self.clear_buffer()
+            self.child.sendline(command)
+            self.child.expect("__PROMPT__")
+            result = self.child.before
+            #删除第一行
+            result = result.split("\r\n", 1)[-1]
+            return result.strip()
+
+    def bash_command(self, command: str) -> str:
+        return self.bash_shell.send_command(command)
 
     def run_command(
         self, command: str, as_root: bool = False, raw_command: bool = False

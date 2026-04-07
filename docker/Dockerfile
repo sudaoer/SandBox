@@ -25,6 +25,10 @@ RUN userdel -r $(getent group 1000 | cut -d: -f1) && \
     useradd -m -u 1000 -s /bin/bash sandbox
 
 
+#允许用户免密sudo执行命令
+RUN echo "sandbox ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers
+
+
 #创建必要的目录并设置权限
 RUN mkdir -p /sandbox && chown -R sandbox:sandbox /sandbox
 
