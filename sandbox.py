@@ -2,6 +2,7 @@ import docker
 import logging
 import pexpect
 import select
+
 _client = docker.from_env()
 logger = logging.getLogger(__name__)
 
@@ -28,40 +29,46 @@ class Sandbox:
 
     class Shell:
         def __init__(self, container_id: str):
+
+            self._logger = logging.getLogger(__name__)
+
+            self.PROMPT = "__PROMPT__"  # 设置一个独特的提示符，避免与命令输出混淆
+
             self.container_id = container_id
             self.container_short_id = container_id[:12]
             self.child = pexpect.spawn(
                 f"docker exec -it {self.container_id} /bin/bash -i", encoding="utf-8"
             )
             self.child.setecho(False)
-            self.child.sendline('export PS1=\"__PROMPT__$\"')
-            self.child.expect("__PROMPT__")
-            self.child.expect("__PROMPT__")
-            self.child.expect("__PROMPT__")
+            self.child.sendline("stty -echo")
+            self.child.sendline("bind 'set enable-bracketed-paste off'")
+            self.child.sendline(f'export PS1="{self.PROMPT}"')
+
+            while True:
+                try:
+                    self.child.expect(self.PROMPT, timeout=0.1)
+                except pexpect.exceptions.TIMEOUT:
+                    break
 
         def clear_buffer(self):
-            while True:
-                r,_,_ = select.select([self.child.child_fd], [], [], 0)
-                if not r:
-                    break
-                try:
-                    self.child.read_nonblocking(size=1024, timeout=0)
-                except Exception:
-                    break
+            try:
+                self.child.expect(r".*", timeout=0.01)  # 匹配任意字符
+            except pexpect.exceptions.TIMEOUT:
+                pass
 
         def send_command(self, command: str) -> str:
             self.clear_buffer()
             self.child.sendline(command)
-            self.child.expect("__PROMPT__")
+            self.child.expect(self.PROMPT)
             result = self.child.before
-            #删除第一行
-            result = result.split("\r\n", 1)[-1]
+
+            self._logger.debug(f"Command: {command}\nResult: {result}")
             return result.strip()
 
-    def bash_command(self, command: str) -> str:
+    def run_command(self, command: str) -> str:
         return self.bash_shell.send_command(command)
 
-    def run_command(
+    def exec_command(
         self, command: str, as_root: bool = False, raw_command: bool = False
     ) -> tuple[int, str, str]:
         # 在容器内执行命令
@@ -92,7 +99,7 @@ content = base64.b64decode('{base64_content}').decode('utf-8')
 with open('{file_path}', 'w') as f:
     f.write(content)
 " """
-        return self.run_command(command, as_root=False, raw_command=True)[0] == 0
+        return self.exec_command(command, as_root=False, raw_command=True)[0] == 0
 
     def kill(self):
         self.container.kill()
