@@ -1,6 +1,5 @@
-FROM ubuntu:24.04
+FROM mcr.microsoft.com/playwright:v1.59.1-noble
 # 安装必要的软件包
-# 不知道为什么即使已经是root，llm还是喜欢用sudo。装上罢
 RUN apt update && apt install -y \
     build-essential \
     cmake \
