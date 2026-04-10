@@ -1,7 +1,7 @@
 import docker
 import logging
 import pexpect
-import select
+
 
 _client = docker.from_env()
 logger = logging.getLogger(__name__)
@@ -36,34 +36,34 @@ class Sandbox:
 
             self.container_id = container_id
             self.container_short_id = container_id[:12]
-            self.child = pexpect.spawn(
+            self.child = pexpect.spawn(  # type: ignore
                 f"docker exec -it {self.container_id} /bin/bash -i", encoding="utf-8"
             )
-            self.child.setecho(False)
-            self.child.sendline("stty -echo")
-            self.child.sendline("bind 'set enable-bracketed-paste off'")
-            self.child.sendline(f'export PS1="{self.PROMPT}"')
+            self.child.setecho(False)  # type: ignore
+            self.child.sendline("stty -echo")  # type: ignore
+            self.child.sendline("bind 'set enable-bracketed-paste off'")  # type: ignore
+            self.child.sendline(f'export PS1="{self.PROMPT}"')  # type: ignore
 
             while True:
                 try:
-                    self.child.expect(self.PROMPT, timeout=0.1)
+                    self.child.expect(self.PROMPT, timeout=0.1)  # type: ignore
                 except pexpect.exceptions.TIMEOUT:
                     break
 
         def clear_buffer(self):
             try:
-                self.child.expect(r".*", timeout=0.01)  # 匹配任意字符
+                self.child.expect(r".*", timeout=0.01)  # type: ignore
             except pexpect.exceptions.TIMEOUT:
                 pass
 
         def send_command(self, command: str) -> str:
             self.clear_buffer()
-            self.child.sendline(command)
-            self.child.expect(self.PROMPT)
-            result = self.child.before
+            self.child.sendline(command)  # type: ignore
+            self.child.expect(self.PROMPT)  # type: ignore
+            result = self.child.before  # type: ignore
 
             self._logger.debug(f"Command: {command}\nResult: {result}")
-            return result.strip()
+            return result.strip()  # type: ignore
 
     def run_command(self, command: str) -> str:
         return self.bash_shell.send_command(command)
