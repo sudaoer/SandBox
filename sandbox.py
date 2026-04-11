@@ -48,6 +48,8 @@ def handle_ANSI_and_else_format(text: str) -> str:
 
 
 class Sandbox:
+    _logger = logging.getLogger(__name__)
+
     def __init__(self, image_name: str):
         self.client = _client
         self.image_name = image_name
@@ -68,9 +70,9 @@ class Sandbox:
         print(f"Sandbox created with container ID: {self.container.id}")
 
     class Shell:
-        def __init__(self, container_id: str):
+        _logger = logging.getLogger(__name__)
 
-            self._logger = logging.getLogger(__name__)
+        def __init__(self, container_id: str):
 
             self.PROMPT = "__PROMPT__"  # 设置一个独特的提示符，避免与命令输出混淆
 
