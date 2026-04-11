@@ -3,7 +3,6 @@ import logging
 import pexpect
 
 
-_client = docker.from_env()
 logger = logging.getLogger(__name__)
 
 
@@ -49,9 +48,10 @@ def handle_ANSI_and_else_format(text: str) -> str:
 
 class Sandbox:
     _logger = logging.getLogger(__name__)
+    _client = None
 
     def __init__(self, image_name: str):
-        self.client = _client
+        self.client = self._get_client()
         self.image_name = image_name
         # 从镜像创建容器
         self.container = self.client.containers.run(
@@ -68,6 +68,12 @@ class Sandbox:
         assert self.container.id is not None
         self.bash_shell = self.Shell(self.container.id)
         print(f"Sandbox created with container ID: {self.container.id}")
+
+    @classmethod
+    def _get_client(cls):
+        if cls._client is None:
+            cls._client = docker.from_env()
+        return cls._client
 
     class Shell:
         _logger = logging.getLogger(__name__)
