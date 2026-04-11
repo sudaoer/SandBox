@@ -7,11 +7,33 @@ RUN apt update && apt install -y \
     clang \
     python3 \
     python3-pip \
+    python3-venv \
     curl \
+    wget \
     git \
     ninja-build \
     sudo \
-    tree
+    tree \
+    ripgrep \
+    vim \
+    nano \
+    less \
+    jq \
+    zip \
+    unzip \
+    p7zip-full \
+    xz-utils \
+    file \
+    rsync \
+    procps \
+    psmisc \
+    lsof \
+    strace \
+    net-tools \
+    iputils-ping \
+    dnsutils \
+    ca-certificates && \
+    apt clean && rm -rf /var/lib/apt/lists/*
 
 #创建/sandbox
 RUN mkdir -p /sandbox
@@ -30,10 +52,6 @@ RUN echo "sandbox ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers
 
 #创建必要的目录并设置权限
 RUN mkdir -p /sandbox && chown -R sandbox:sandbox /sandbox
-
-#安装rg，放在这一行是为了复用先前的层
-
-RUN apt install ripgrep -y
 
 USER sandbox
 WORKDIR /home/sandbox
