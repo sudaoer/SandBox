@@ -112,6 +112,15 @@ class Sandbox:
     def run_command(self, command: str) -> str:
         return self.bash_shell.send_command(command)
 
+    def get_workdir(self) -> str:
+        return self.run_command("pwd")
+
+    def set_workdir(self, path: str) -> str:
+        if self.test_path(path) != "directory":
+            return f"Error: Path '{path}' is not a directory."
+        self.run_command(f"cd {path}")
+        return f"Working directory changed to '{path}'."
+
     def exec_command(
         self, command: str, as_root: bool = False, raw_command: bool = False
     ) -> tuple[int, str, str]:
@@ -131,6 +140,47 @@ class Sandbox:
             stdout,
             stderr,
         )
+
+    def test_path(self, path: str) -> str:
+        exit_code, _, _ = self.exec_command(
+            f'test -f "{path}"', as_root=True, raw_command=True
+        )
+        if exit_code == 0:
+            return "file"
+        exit_code, _, _ = self.exec_command(
+            f'test -d "{path}"', as_root=True, raw_command=True
+        )
+        if exit_code == 0:
+            return "directory"
+        return "not exist"
+
+    def read_file(self, file_path: str, offset: int, lmt: int) -> str:
+        path_type = self.test_path(file_path)
+        if path_type == "not exist":
+            return "Error: File does not exist."
+        elif path_type == "directory":
+            return "Error: Path is a directory, not a file."
+        else:
+            exit_code, stdout, stderr = self.exec_command(
+                f'tail -n +{offset} "{file_path}" | head -n {lmt}', as_root=True
+            )
+            if exit_code != 0:
+                return f"Error reading file: {stderr}"
+            return stdout
+
+    def list_directory(self, dir_path: str) -> str:
+        path_type = self.test_path(dir_path)
+        if path_type == "not exist":
+            return "Error: Directory does not exist."
+        elif path_type == "file":
+            return "Error: Path is a file, not a directory."
+        else:
+            exit_code, stdout, stderr = self.exec_command(
+                f'ls -A -p "{dir_path}" | cat', as_root=True
+            )
+            if exit_code != 0:
+                return f"Error listing directory: {stderr}"
+            return stdout
 
     def write_file(self, file_path: str, content: str):
         import base64

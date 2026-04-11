@@ -31,6 +31,10 @@ RUN echo "sandbox ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers
 #创建必要的目录并设置权限
 RUN mkdir -p /sandbox && chown -R sandbox:sandbox /sandbox
 
+#安装rg，放在这一行是为了复用先前的层
+
+RUN apt install ripgrep -y
+
 USER sandbox
 WORKDIR /home/sandbox
 #设置默认命令
