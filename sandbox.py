@@ -15,7 +15,6 @@ class Sandbox:
     _logger = logging.getLogger(__name__)
     _client = None
     _playwright_mcp_container_port = 8931
-    _default_playwright_mcp_host_port_start = 8931
     _default_proxy_url = "http://host.docker.internal:7890"
     _default_no_proxy = "127.0.0.1,localhost"
 
@@ -36,17 +35,7 @@ class Sandbox:
         self.no_proxy = no_proxy
         if self.no_proxy is None:
             self.no_proxy = os.environ.get("SANDBOX_NO_PROXY", self._default_no_proxy)
-        if playwright_mcp_host_port_start is None:
-            port_start_str = os.environ.get("SANDBOX_PLAYWRIGHT_MCP_PORT_START")
-            if port_start_str is not None:
-                playwright_mcp_host_port_start = int(port_start_str)
-            else:
-                playwright_mcp_host_port_start = (
-                    self._default_playwright_mcp_host_port_start
-                )
-        self.playwright_mcp_host_port = self._find_available_host_port(
-            port_start=playwright_mcp_host_port_start
-        )
+        self.playwright_mcp_host_port = None
 
         environment = {
             "NO_PROXY": self.no_proxy,
@@ -81,10 +70,7 @@ class Sandbox:
             working_dir="/home/sandbox",
             read_only=False,
             ports={
-                f"{self._playwright_mcp_container_port}/tcp": (
-                    "127.0.0.1",
-                    self.playwright_mcp_host_port,
-                ),
+                f"{self._playwright_mcp_container_port}/tcp": ("127.0.0.1", None),
             },  # type: ignore
             environment=environment,
             extra_hosts=extra_hosts or None,
@@ -104,22 +90,6 @@ class Sandbox:
         if cls._client is None:
             cls._client = docker.from_env()
         return cls._client
-
-    @classmethod
-    def _find_available_host_port(
-        cls, port_start: int, host: str = "127.0.0.1", max_attempts: int = 100
-    ) -> int:
-        for port in range(port_start, port_start + max_attempts):
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                try:
-                    sock.bind((host, port))
-                except OSError:
-                    continue
-                return port
-        raise RuntimeError(
-            f"No available host port found in range {port_start}-{port_start + max_attempts - 1}."
-        )
 
     def _resolve_playwright_mcp_url(self) -> str:
         self.container.reload()
@@ -142,6 +112,8 @@ class Sandbox:
         return f"http://{host}:{host_port}/mcp"
 
     def _wait_for_playwright_mcp(self, timeout: float = 30.0) -> None:
+        if self.playwright_mcp_host_port is None:
+            raise RuntimeError("Playwright MCP host port is not resolved.")
         deadline = time.time() + timeout
         last_error = ""
         while time.time() < deadline:
@@ -177,7 +149,9 @@ class Sandbox:
             self.container_id = container_id
             self.container_short_id = container_id[:12]
             self.child = pexpect.spawn(  # type: ignore
-                f"docker exec -it {self.container_id} /bin/bash -i", encoding="utf-8"
+                f"docker exec -it {self.container_id} /bin/bash -i",
+                encoding="utf-8",
+                codec_errors="replace",
             )
             self.child.setecho(False)  # type: ignore
             self.child.sendline("stty -echo")  # type: ignore
@@ -233,8 +207,8 @@ class Sandbox:
             privileged=as_root,
         )
         stdout, stderr = exec_log.output
-        stdout = stdout.decode() if stdout else ""
-        stderr = stderr.decode() if stderr else ""
+        stdout = stdout.decode("utf-8", errors="replace") if stdout else ""
+        stderr = stderr.decode("utf-8", errors="replace") if stderr else ""
 
         return (
             exec_log.exit_code,
