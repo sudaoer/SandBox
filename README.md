@@ -2,10 +2,35 @@
 
 毕设使用的本地代码执行沙盒，目标是可部署在任何linux机器上而不依靠e2b等云服务
 
-sandbox文件夹和build_docker_images.py来自https://github.com/bigcode-project/bigcodearena
 
-我是很难想象这群人经历了怎样的折磨才写出来这样的sandbox，到处是重试
+## 构建镜像
 
-改改还能用，受着吧
+可以直接用 `build_image.sh` 构建：
 
-受不了一点，这个库因为是针对单文件测试场景设计的所以在docker不可用时会重建一个，这用鸡毛啊
+```bash
+./BackdoorDetector/SandBox/build_image.sh
+```
+
+不传参数时会按 `sandbox:yymmdd.x` 自动生成 tag，并基于本地当天已有镜像递增 `x`。
+
+也可以手动指定：
+
+```bash
+./BackdoorDetector/SandBox/build_image.sh sandbox:260412.3
+```
+
+如果构建阶段需要代理，先设置环境变量：
+
+```bash
+export SANDBOX_PROXY_URL=http://<proxy-ip>:7890
+./BackdoorDetector/SandBox/build_image.sh
+```
+
+也可以分别设置：
+
+```bash
+export SANDBOX_HTTP_PROXY=http://<proxy-ip>:7890
+export SANDBOX_HTTPS_PROXY=http://<proxy-ip>:7890
+export SANDBOX_ALL_PROXY=socks5://<proxy-ip>:7890
+./BackdoorDetector/SandBox/build_image.sh
+```

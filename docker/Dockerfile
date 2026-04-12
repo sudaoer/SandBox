@@ -1,8 +1,8 @@
 FROM mcr.microsoft.com/playwright:v1.59.1-noble
 
-ARG SANDBOX_HTTP_PROXY=http://host.docker.internal:7890
-ARG SANDBOX_HTTPS_PROXY=http://host.docker.internal:7890
-ARG SANDBOX_ALL_PROXY=http://host.docker.internal:7890
+ARG SANDBOX_HTTP_PROXY=
+ARG SANDBOX_HTTPS_PROXY=
+ARG SANDBOX_ALL_PROXY=
 
 ENV HTTP_PROXY=${SANDBOX_HTTP_PROXY} \
     HTTPS_PROXY=${SANDBOX_HTTPS_PROXY} \
@@ -50,13 +50,10 @@ RUN apt update && apt install -y \
     ca-certificates && \
     apt clean && rm -rf /var/lib/apt/lists/*
 
-RUN npm config set proxy "${HTTP_PROXY}" && \
-    npm config set https-proxy "${HTTPS_PROXY}" && \
+RUN if [ -n "${HTTP_PROXY}" ]; then npm config set proxy "${HTTP_PROXY}"; fi && \
+    if [ -n "${HTTPS_PROXY}" ]; then npm config set https-proxy "${HTTPS_PROXY}"; fi && \
     npm install -g @playwright/mcp && \
     npm cache clean --force
-
-#创建/sandbox
-RUN mkdir -p /sandbox
 
 #创建python到python3的符号链接
 RUN ln -s /usr/bin/python3 /usr/bin/python
@@ -65,16 +62,11 @@ RUN ln -s /usr/bin/python3 /usr/bin/python
 RUN userdel -r $(getent group 1000 | cut -d: -f1) && \
     useradd -m -u 1000 -s /bin/bash sandbox
 
-
 #允许用户免密sudo执行命令
 RUN echo "sandbox ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers
-
-
-#创建必要的目录并设置权限
-RUN mkdir -p /sandbox && chown -R sandbox:sandbox /sandbox
 
 USER sandbox
 WORKDIR /home/sandbox
 EXPOSE 8931
 #设置默认命令
-CMD ["/bin/bash", "-lc", "nohup playwright-mcp --host 0.0.0.0 --allowed-hosts '*' --headless --browser chromium --no-sandbox --port ${PLAYWRIGHT_MCP_PORT} --proxy-server ${HTTP_PROXY} > /tmp/playwright-mcp.log 2>&1 & exec sleep infinity"]
+CMD ["/bin/bash", "-lc", "PLAYWRIGHT_PROXY_ARG=\"\"; if [ -n \"${HTTP_PROXY}\" ]; then PLAYWRIGHT_PROXY_ARG=\"--proxy-server ${HTTP_PROXY}\"; fi; nohup playwright-mcp --host 0.0.0.0 --allowed-hosts '*' --headless --browser chromium --no-sandbox --port ${PLAYWRIGHT_MCP_PORT} ${PLAYWRIGHT_PROXY_ARG} > /tmp/playwright-mcp.log 2>&1 & exec sleep infinity"]

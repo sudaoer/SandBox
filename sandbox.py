@@ -1,9 +1,12 @@
 import docker
 import logging
+import os
 import pexpect
 import socket
 import time
-
+from docker.models.containers import Container  # 为了类型提示
+from urllib.parse import urlparse
+from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -52,13 +55,50 @@ class Sandbox:
     _logger = logging.getLogger(__name__)
     _client = None
     _playwright_mcp_port = 8931
-    _proxy_url = "http://host.docker.internal:7890"
+    _default_proxy_url = "http://host.docker.internal:7890"
+    _default_no_proxy = "127.0.0.1,localhost"
 
-    def __init__(self, image_name: str):
+    def __init__(
+        self,
+        image_name: str,
+        proxy_url: Optional[str] = None,
+        no_proxy: Optional[str] = None,
+    ):
         self.client = self._get_client()
         self.image_name = image_name
+        self.proxy_url = proxy_url
+        if self.proxy_url is None:
+            self.proxy_url = os.environ.get(
+                "SANDBOX_PROXY_URL", self._default_proxy_url
+            )
+        self.no_proxy = no_proxy
+        if self.no_proxy is None:
+            self.no_proxy = os.environ.get("SANDBOX_NO_PROXY", self._default_no_proxy)
+
+        environment = {
+            "NO_PROXY": self.no_proxy,
+            "no_proxy": self.no_proxy,
+            "PLAYWRIGHT_MCP_PORT": str(self._playwright_mcp_port),
+        }
+        if self.proxy_url:
+            environment.update(
+                {
+                    "HTTP_PROXY": self.proxy_url,
+                    "HTTPS_PROXY": self.proxy_url,
+                    "ALL_PROXY": self.proxy_url,
+                    "http_proxy": self.proxy_url,
+                    "https_proxy": self.proxy_url,
+                    "all_proxy": self.proxy_url,
+                }
+            )
+
+        extra_hosts: dict[str, str] = {}
+        proxy_host = urlparse(self.proxy_url).hostname if self.proxy_url else None
+        if proxy_host == "host.docker.internal":
+            extra_hosts["host.docker.internal"] = "host-gateway"
+
         # 从镜像创建容器
-        self.container = self.client.containers.run( # type: ignore
+        self.container: Container = self.client.containers.run(  # type: ignore
             image_name,
             detach=True,
             auto_remove=False,
@@ -69,29 +109,18 @@ class Sandbox:
             read_only=False,
             ports={
                 f"{self._playwright_mcp_port}/tcp": ("127.0.0.1", None),
-            }, # type: ignore
-            environment={
-                "HTTP_PROXY": self._proxy_url,
-                "HTTPS_PROXY": self._proxy_url,
-                "ALL_PROXY": self._proxy_url,
-                "http_proxy": self._proxy_url,
-                "https_proxy": self._proxy_url,
-                "all_proxy": self._proxy_url,
-                "NO_PROXY": "127.0.0.1,localhost",
-                "no_proxy": "127.0.0.1,localhost",
-                "PLAYWRIGHT_MCP_PORT": str(self._playwright_mcp_port),
-            },
-            extra_hosts={
-                "host.docker.internal": "host-gateway",
-            },
-        ) # type: ignore
-        assert self.container.id is not None # type: ignore
+            },  # type: ignore
+            environment=environment,
+            extra_hosts=extra_hosts or None,
+        )
+        assert type(self.container) == Container  # type: ignore
+        assert self.container.id is not None
         self.playwright_mcp_url = self._resolve_playwright_mcp_url()
         self._wait_for_playwright_mcp()
-        self.bash_shell = self.Shell(self.container.id) # type: ignore
+        self.bash_shell = self.Shell(self.container.id)
         print(
             "Sandbox created with container ID: "
-            f"{self.container.id}, Playwright MCP: {self.playwright_mcp_url}" # type: ignore
+            f"{self.container.id}, Playwright MCP: {self.playwright_mcp_url}"
         )
 
     @classmethod
