@@ -269,42 +269,50 @@ class Sandbox:
                 return f"Error reading file: {stderr}"
             return stdout
 
-    def list_directory(self, dir_path: str) -> str:
-        path_type = self.test_path(dir_path)
+    def base64_encode_file(self, abs_path: str) -> str:
+        if self.test_path(abs_path) != "file":
+            raise ValueError(f"Path '{abs_path}' is not a file or does not exist.")
+        exit_code, stdout, stderr = self.exec_command(
+            f'base64 -w 0 "{abs_path}"', as_root=True, raw_command=True
+        )
+        if exit_code != 0:
+            raise RuntimeError(f"Error encoding file: {stderr}")
+        return stdout.strip()
+
+    def list_directory(self, abs_path: str) -> str:
+        path_type = self.test_path(abs_path)
         if path_type == "not exist":
             return "Error: Directory does not exist."
         elif path_type == "file":
             return "Error: Path is a file, not a directory."
         else:
             exit_code, stdout, stderr = self.exec_command(
-                f'ls -A -p "{dir_path}" | cat', as_root=True
+                f'ls -A -p "{abs_path}" | cat', as_root=True
             )
             if exit_code != 0:
                 return f"Error listing directory: {stderr}"
             return stdout
 
-    def write_file(self, file_path: str, content: str):
+    def write_file(self, abs_path: str, content: str) -> str:
+        if not abs_path.startswith("/"):
+            return "Error: Path must be absolute."
         import base64
 
         base64_content = base64.b64encode(content.encode()).decode()
-        # 在容器内执行python命令将base64内容写入文件
-        command = f"""python3 -c "
-try:
-    import base64
-    content = base64.b64decode('{base64_content}').decode('utf-8')
-    with open('{file_path}', 'w') as f:
-        f.write(content)
-        print('\\n__SUCCESS__')
-except Exception as e:
-    print('\\n__ERROR__ ' + str(e))" """
-        res = self.run_command(
-            command
-        )  # 因为需要在bash的pwd下写文件，所以不能用exec_command，否则路径会出问题
-        # 选取有__SUCCESS__或者__ERROR__的行
-        for line in res.splitlines():
-            if "__SUCCESS__" in line or "__ERROR__" in line:
-                return line
-        return "Failed to write file."
+        # 首先执行touch命令创建一个空文件，以确保路径存在
+        command_touch = f'touch "{abs_path}"'
+        exit_code, _, stderr = self.exec_command(
+            command_touch, as_root=False, raw_command=True
+        )
+        if exit_code != 0:
+            return f"Error creating file: {stderr}"
+
+        # 在容器内执行命令将base64内容写入文件
+        command = f'echo "{base64_content}" | base64 -d > "{abs_path}"'
+        exit_code, _, stderr = self.exec_command(command)
+        if exit_code != 0:
+            return f"Error writing file: {stderr}"
+        return f"File '{abs_path}' written successfully."
 
     def kill(self):
         self.container.kill()
