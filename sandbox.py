@@ -4,6 +4,7 @@ import os
 import pexpect
 import socket
 import time
+import mimetypes
 from docker.models.containers import Container  # 为了类型提示
 from typing import cast
 from urllib.parse import urlparse
@@ -252,6 +253,39 @@ class Sandbox:
         if exit_code != 0:
             raise RuntimeError(f"Error encoding file: {stderr}")
         return stdout.strip()
+
+    def get_file_mime_type(self, abs_path: str) -> str:
+        if self.test_path(abs_path) != "file":
+            raise ValueError(f"Path '{abs_path}' is not a file or does not exist.")
+
+        exit_code, stdout, stderr = self.exec_command(
+            f'file --mime-type -b "{abs_path}"',
+            as_root=True,
+            raw_command=True,
+        )
+        if exit_code == 0:
+            mime_type = stdout.strip()
+            if mime_type:
+                return mime_type
+
+        guessed_mime, _ = mimetypes.guess_type(abs_path)
+        if guessed_mime:
+            return guessed_mime
+        if stderr.strip():
+            raise RuntimeError(f"Error detecting mime type: {stderr}")
+        return "application/octet-stream"
+
+    def get_file_size(self, abs_path: str) -> int:
+        if self.test_path(abs_path) != "file":
+            raise ValueError(f"Path '{abs_path}' is not a file or does not exist.")
+        exit_code, stdout, stderr = self.exec_command(
+            f'stat -c%s "{abs_path}"',
+            as_root=True,
+            raw_command=True,
+        )
+        if exit_code != 0:
+            raise RuntimeError(f"Error getting file size: {stderr}")
+        return int(stdout.strip())
 
     def list_directory(self, abs_path: str) -> str:
         path_type = self.test_path(abs_path)
