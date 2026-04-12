@@ -5,50 +5,10 @@ import pexpect
 import socket
 import time
 from docker.models.containers import Container  # 为了类型提示
+from typing import cast
 from urllib.parse import urlparse
 from typing import Optional
-
-logger = logging.getLogger(__name__)
-
-
-def handle_ANSI_and_else_format(text: str) -> str:
-    # 对于给定的输入（从标准输出读到的字符串），处理ANSI和其他控制符，返回清洗后的文本，让清洗后的文本看起来就和cat命令的输出一样
-    lines: list[str] = []
-
-    cursor_line = 0
-    cursor_col = 0
-
-    for c in text:
-        if c == "\n":
-            lines.append("")
-            cursor_line += 1
-            cursor_col = 0
-        elif c == "\r":
-            cursor_col = 0
-        elif c == "\b":
-            if cursor_col > 0:
-                cursor_col -= 1
-                lines[cursor_line] = (
-                    lines[cursor_line][:cursor_col]
-                    + lines[cursor_line][cursor_col + 1 :]
-                )
-        else:
-            if cursor_line >= len(lines):
-                lines.append("")
-            if cursor_col > len(lines[cursor_line]):
-                lines[cursor_line] += " " * (cursor_col - len(lines[cursor_line]))
-            lines[cursor_line] = (
-                lines[cursor_line][:cursor_col] + c + lines[cursor_line][cursor_col:]
-            )
-            cursor_col += 1
-    res = "\n".join(lines)
-    import re
-
-    # 处理ANSI转义序列
-    ansi_escape = re.compile(r"\x1B[@-_][0-?]*[ -/]*[@-~]")
-    res = ansi_escape.sub("", res)
-
-    return res
+from .terminal_output import handle_terminal_output
 
 
 class Sandbox:
@@ -241,11 +201,14 @@ class Sandbox:
             self.child.sendline(command)  # type: ignore
             self.child.expect(self.PROMPT, timeout=300)  # type: ignore
             result = self.child.before  # type: ignore
+            if result is None:
+                result = ""
+            result = cast(str, result)
 
             self._logger.debug(f"Command: {command}\nResult: {result}")
             # 过滤ansi格式控制符
-            result = handle_ANSI_and_else_format(result)  # type: ignore
-            return result.strip()  # type: ignore
+            result = handle_terminal_output(result)
+            return result.strip()
 
     def run_command(self, command: str) -> str:
         return self.bash_shell.send_command(command)
