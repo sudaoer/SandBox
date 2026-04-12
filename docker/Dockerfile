@@ -1,4 +1,19 @@
 FROM mcr.microsoft.com/playwright:v1.59.1-noble
+
+ARG SANDBOX_HTTP_PROXY=http://host.docker.internal:7890
+ARG SANDBOX_HTTPS_PROXY=http://host.docker.internal:7890
+ARG SANDBOX_ALL_PROXY=http://host.docker.internal:7890
+
+ENV HTTP_PROXY=${SANDBOX_HTTP_PROXY} \
+    HTTPS_PROXY=${SANDBOX_HTTPS_PROXY} \
+    ALL_PROXY=${SANDBOX_ALL_PROXY} \
+    http_proxy=${SANDBOX_HTTP_PROXY} \
+    https_proxy=${SANDBOX_HTTPS_PROXY} \
+    all_proxy=${SANDBOX_ALL_PROXY} \
+    NO_PROXY=127.0.0.1,localhost \
+    no_proxy=127.0.0.1,localhost \
+    PLAYWRIGHT_MCP_PORT=8931
+
 # 安装必要的软件包
 RUN apt update && apt install -y \
     build-essential \
@@ -35,6 +50,11 @@ RUN apt update && apt install -y \
     ca-certificates && \
     apt clean && rm -rf /var/lib/apt/lists/*
 
+RUN npm config set proxy "${HTTP_PROXY}" && \
+    npm config set https-proxy "${HTTPS_PROXY}" && \
+    npm install -g @playwright/mcp && \
+    npm cache clean --force
+
 #创建/sandbox
 RUN mkdir -p /sandbox
 
@@ -55,5 +75,6 @@ RUN mkdir -p /sandbox && chown -R sandbox:sandbox /sandbox
 
 USER sandbox
 WORKDIR /home/sandbox
+EXPOSE 8931
 #设置默认命令
-CMD ["/bin/bash"]
+CMD ["/bin/bash", "-lc", "nohup playwright-mcp --host 0.0.0.0 --allowed-hosts '*' --headless --browser chromium --no-sandbox --port ${PLAYWRIGHT_MCP_PORT} --proxy-server ${HTTP_PROXY} > /tmp/playwright-mcp.log 2>&1 & exec sleep infinity"]

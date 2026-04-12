@@ -1,6 +1,8 @@
 import docker
 import logging
 import pexpect
+import socket
+import time
 
 
 logger = logging.getLogger(__name__)
@@ -49,31 +51,100 @@ def handle_ANSI_and_else_format(text: str) -> str:
 class Sandbox:
     _logger = logging.getLogger(__name__)
     _client = None
+    _playwright_mcp_port = 8931
+    _proxy_url = "http://host.docker.internal:7890"
 
     def __init__(self, image_name: str):
         self.client = self._get_client()
         self.image_name = image_name
         # 从镜像创建容器
-        self.container = self.client.containers.run(
+        self.container = self.client.containers.run( # type: ignore
             image_name,
             detach=True,
             auto_remove=False,
-            command="sleep infinity",
             mem_limit="1g",
             network="bridge",
             user="sandbox",
             working_dir="/home/sandbox",
             read_only=False,
+            ports={
+                f"{self._playwright_mcp_port}/tcp": ("127.0.0.1", None),
+            }, # type: ignore
+            environment={
+                "HTTP_PROXY": self._proxy_url,
+                "HTTPS_PROXY": self._proxy_url,
+                "ALL_PROXY": self._proxy_url,
+                "http_proxy": self._proxy_url,
+                "https_proxy": self._proxy_url,
+                "all_proxy": self._proxy_url,
+                "NO_PROXY": "127.0.0.1,localhost",
+                "no_proxy": "127.0.0.1,localhost",
+                "PLAYWRIGHT_MCP_PORT": str(self._playwright_mcp_port),
+            },
+            extra_hosts={
+                "host.docker.internal": "host-gateway",
+            },
+        ) # type: ignore
+        assert self.container.id is not None # type: ignore
+        self.playwright_mcp_url = self._resolve_playwright_mcp_url()
+        self._wait_for_playwright_mcp()
+        self.bash_shell = self.Shell(self.container.id) # type: ignore
+        print(
+            "Sandbox created with container ID: "
+            f"{self.container.id}, Playwright MCP: {self.playwright_mcp_url}" # type: ignore
         )
-        assert self.container.id is not None
-        self.bash_shell = self.Shell(self.container.id)
-        print(f"Sandbox created with container ID: {self.container.id}")
 
     @classmethod
     def _get_client(cls):
         if cls._client is None:
             cls._client = docker.from_env()
         return cls._client
+
+    def _resolve_playwright_mcp_url(self) -> str:
+        self.container.reload()
+        port_info = (
+            self.container.attrs.get("NetworkSettings", {})
+            .get("Ports", {})
+            .get(f"{self._playwright_mcp_port}/tcp")
+        )
+        if not port_info:
+            raise RuntimeError("Playwright MCP port is not published.")
+
+        host = port_info[0].get("HostIp", "127.0.0.1")
+        if host == "0.0.0.0":
+            host = "127.0.0.1"
+        host_port = port_info[0].get("HostPort")
+        if not host_port:
+            raise RuntimeError("Playwright MCP host port is missing.")
+        self.playwright_mcp_host = host
+        self.playwright_mcp_host_port = int(host_port)
+        return f"http://{host}:{host_port}/mcp"
+
+    def _wait_for_playwright_mcp(self, timeout: float = 30.0) -> None:
+        deadline = time.time() + timeout
+        last_error = ""
+        while time.time() < deadline:
+            try:
+                with socket.create_connection(
+                    (self.playwright_mcp_host, self.playwright_mcp_host_port), timeout=2
+                ):
+                    return
+            except OSError as exc:
+                last_error = str(exc)
+            except Exception as exc:
+                last_error = str(exc)
+            time.sleep(0.5)
+
+        _, stdout, stderr = self.exec_command(
+            "cat /tmp/playwright-mcp.log",
+            as_root=True,
+        )
+        log_output = stderr.strip() or stdout.strip() or "n/a"
+        raise RuntimeError(
+            "Playwright MCP did not start in time. "
+            f"Last probe error: {last_error or 'n/a'}\n"
+            f"Playwright MCP log:\n{log_output}"
+        )
 
     class Shell:
         _logger = logging.getLogger(__name__)
@@ -217,3 +288,6 @@ except Exception as e:
 
     def short_id(self):
         return self.container.short_id
+
+    def get_playwright_mcp_url(self) -> str:
+        return self.playwright_mcp_url
