@@ -54,7 +54,8 @@ def handle_ANSI_and_else_format(text: str) -> str:
 class Sandbox:
     _logger = logging.getLogger(__name__)
     _client = None
-    _playwright_mcp_port = 8931
+    _playwright_mcp_container_port = 8931
+    _default_playwright_mcp_host_port_start = 8931
     _default_proxy_url = "http://host.docker.internal:7890"
     _default_no_proxy = "127.0.0.1,localhost"
 
@@ -63,6 +64,7 @@ class Sandbox:
         image_name: str,
         proxy_url: Optional[str] = None,
         no_proxy: Optional[str] = None,
+        playwright_mcp_host_port_start: Optional[int] = None,
     ):
         self.client = self._get_client()
         self.image_name = image_name
@@ -74,11 +76,22 @@ class Sandbox:
         self.no_proxy = no_proxy
         if self.no_proxy is None:
             self.no_proxy = os.environ.get("SANDBOX_NO_PROXY", self._default_no_proxy)
+        if playwright_mcp_host_port_start is None:
+            port_start_str = os.environ.get("SANDBOX_PLAYWRIGHT_MCP_PORT_START")
+            if port_start_str is not None:
+                playwright_mcp_host_port_start = int(port_start_str)
+            else:
+                playwright_mcp_host_port_start = (
+                    self._default_playwright_mcp_host_port_start
+                )
+        self.playwright_mcp_host_port = self._find_available_host_port(
+            port_start=playwright_mcp_host_port_start
+        )
 
         environment = {
             "NO_PROXY": self.no_proxy,
             "no_proxy": self.no_proxy,
-            "PLAYWRIGHT_MCP_PORT": str(self._playwright_mcp_port),
+            "PLAYWRIGHT_MCP_PORT": str(self._playwright_mcp_container_port),
         }
         if self.proxy_url:
             environment.update(
@@ -108,7 +121,10 @@ class Sandbox:
             working_dir="/home/sandbox",
             read_only=False,
             ports={
-                f"{self._playwright_mcp_port}/tcp": ("127.0.0.1", None),
+                f"{self._playwright_mcp_container_port}/tcp": (
+                    "127.0.0.1",
+                    self.playwright_mcp_host_port,
+                ),
             },  # type: ignore
             environment=environment,
             extra_hosts=extra_hosts or None,
@@ -129,12 +145,28 @@ class Sandbox:
             cls._client = docker.from_env()
         return cls._client
 
+    @classmethod
+    def _find_available_host_port(
+        cls, port_start: int, host: str = "127.0.0.1", max_attempts: int = 100
+    ) -> int:
+        for port in range(port_start, port_start + max_attempts):
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                try:
+                    sock.bind((host, port))
+                except OSError:
+                    continue
+                return port
+        raise RuntimeError(
+            f"No available host port found in range {port_start}-{port_start + max_attempts - 1}."
+        )
+
     def _resolve_playwright_mcp_url(self) -> str:
         self.container.reload()
         port_info = (
             self.container.attrs.get("NetworkSettings", {})
             .get("Ports", {})
-            .get(f"{self._playwright_mcp_port}/tcp")
+            .get(f"{self._playwright_mcp_container_port}/tcp")
         )
         if not port_info:
             raise RuntimeError("Playwright MCP port is not published.")
