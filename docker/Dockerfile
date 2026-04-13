@@ -39,6 +39,7 @@ RUN apt update && apt install -y \
     p7zip-full \
     xz-utils \
     file \
+    poppler-utils \
     rsync \
     procps \
     psmisc \

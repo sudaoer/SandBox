@@ -5,6 +5,7 @@ import pexpect
 import socket
 import time
 import mimetypes
+import re
 from docker.models.containers import Container  # 为了类型提示
 from typing import cast
 from urllib.parse import urlparse
@@ -252,6 +253,52 @@ class Sandbox:
             if exit_code != 0:
                 return f"Error reading file: {stderr}"
             return stdout
+
+    def get_pdf_page_count(self, abs_path: str) -> int:
+        if self.test_path(abs_path) != "file":
+            raise ValueError(f"Path '{abs_path}' is not a file or does not exist.")
+
+        exit_code, stdout, stderr = self.exec_command(
+            ["pdfinfo", abs_path],
+            as_root=True,
+            raw_command=True,
+        )
+        if exit_code != 0:
+            raise RuntimeError(f"Error reading PDF metadata: {stderr or stdout}")
+
+        match = re.search(r"^Pages:\s+(\d+)\s*$", stdout, flags=re.MULTILINE)
+        if match is None:
+            raise RuntimeError("Unable to determine PDF page count.")
+        return int(match.group(1))
+
+    def read_pdf(self, file_path: str, start_page: int, end_page: int) -> str:
+        path_type = self.test_path(file_path)
+        if path_type == "not exist":
+            return "Error: File does not exist."
+        if path_type == "directory":
+            return "Error: Path is a directory, not a file."
+        if start_page < 1:
+            return "Error: start_page must be greater than or equal to 1."
+        if end_page < start_page:
+            return "Error: end_page must be greater than or equal to start_page."
+
+        exit_code, stdout, stderr = self.exec_command(
+            [
+                "pdftotext",
+                "-layout",
+                "-f",
+                str(start_page),
+                "-l",
+                str(end_page),
+                file_path,
+                "-",
+            ],
+            as_root=True,
+            raw_command=True,
+        )
+        if exit_code != 0:
+            return f"Error reading PDF: {stderr or stdout}"
+        return stdout
 
     def base64_encode_file(self, abs_path: str) -> str:
         if self.test_path(abs_path) != "file":
