@@ -37,6 +37,7 @@ class Sandbox:
         if self.no_proxy is None:
             self.no_proxy = os.environ.get("SANDBOX_NO_PROXY", self._default_no_proxy)
         self.playwright_mcp_host_port = None
+        self.bash_shell: Optional["Sandbox.Shell"] = None
 
         environment = {
             "NO_PROXY": self.no_proxy,
@@ -78,9 +79,15 @@ class Sandbox:
         )
         assert type(self.container) == Container  # type: ignore
         assert self.container.id is not None
-        self.playwright_mcp_url = self._resolve_playwright_mcp_url()
-        self._wait_for_playwright_mcp()
-        self.bash_shell = self.Shell(self.container.id)
+        try:
+            self.playwright_mcp_url = self._resolve_playwright_mcp_url()
+            self._wait_for_playwright_mcp()
+        except Exception:
+            try:
+                self.container.remove(force=True)
+            except Exception:
+                self._logger.exception("Failed to clean up sandbox after init failure")
+            raise
         print(
             "Sandbox created with container ID: "
             f"{self.container.id}, Playwright MCP: {self.playwright_mcp_url}"
@@ -186,6 +193,8 @@ class Sandbox:
             return result.strip()
 
     def run_command(self, command: str) -> str:
+        if self.bash_shell is None:
+            self.bash_shell = self.Shell(self.container.id)
         return self.bash_shell.send_command(command)
 
     def get_workdir(self) -> str:
@@ -198,11 +207,11 @@ class Sandbox:
         return f"Working directory changed to '{path}'."
 
     def exec_command(
-        self, command: str, as_root: bool = False, raw_command: bool = False
+        self, command: str | list[str], as_root: bool = False, raw_command: bool = False
     ) -> tuple[int, str, str]:
         # 在容器内执行命令
         exec_log = self.container.exec_run(
-            cmd=f"/bin/bash -c '{command}'" if not raw_command else command,
+            cmd=["/bin/bash", "-lc", command] if not raw_command else command,
             user="root" if as_root else "sandbox",
             demux=True,
             privileged=as_root,
@@ -323,6 +332,13 @@ class Sandbox:
         return f"File '{abs_path}' written successfully."
 
     def kill(self):
+        if self.bash_shell is not None:
+            try:
+                self.bash_shell.child.close(force=True)  # type: ignore
+            except Exception:
+                self._logger.exception("Failed to close sandbox shell cleanly")
+            finally:
+                self.bash_shell = None
         self.container.kill()
         self.container.remove()
 
