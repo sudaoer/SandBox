@@ -195,7 +195,7 @@ class Sandbox:
 
     def run_command(self, command: str) -> str:
         if self.bash_shell is None:
-            self.bash_shell = self.Shell(self.container.id)
+            self.bash_shell = self.Shell(self.container.id) # type: ignore
         return self.bash_shell.send_command(command)
 
     def get_workdir(self) -> str:
@@ -210,9 +210,13 @@ class Sandbox:
     def exec_command(
         self, command: str | list[str], as_root: bool = False, raw_command: bool = False
     ) -> tuple[int, str, str]:
+        
+        if not raw_command and isinstance(command, list):
+            command = ["/bin/bash", "-lc"] + command
+
         # 在容器内执行命令
         exec_log = self.container.exec_run(
-            cmd=["/bin/bash", "-lc", command] if not raw_command else command,
+            cmd=command,
             user="root" if as_root else "sandbox",
             demux=True,
             privileged=as_root,
