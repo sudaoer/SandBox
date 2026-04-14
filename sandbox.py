@@ -2,6 +2,7 @@ import docker
 import logging
 import os
 import pexpect
+import shlex
 import socket
 import time
 import mimetypes
@@ -210,13 +211,17 @@ class Sandbox:
     def exec_command(
         self, command: str | list[str], as_root: bool = False, raw_command: bool = False
     ) -> tuple[int, str, str]:
-        
-        if not raw_command and isinstance(command, list):
-            command = ["/bin/bash", "-lc"] + command
+        resolved_command: str | list[str]
+        if raw_command:
+            resolved_command = command
+        elif isinstance(command, str):
+            resolved_command = ["/bin/bash", "-lc", command]
+        else:
+            resolved_command = ["/bin/bash", "-lc", shlex.join(command)]
 
         # 在容器内执行命令
         exec_log = self.container.exec_run(
-            cmd=command,
+            cmd=resolved_command,
             user="root" if as_root else "sandbox",
             demux=True,
             privileged=as_root,
