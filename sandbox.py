@@ -14,6 +14,9 @@ from typing import Optional
 from .terminal_output import handle_terminal_output
 
 
+_DEFAULT_DOCKER_PREFIX = "sandbox"
+
+
 class Sandbox:
     _logger = logging.getLogger(__name__)
     _client = None
@@ -21,15 +24,34 @@ class Sandbox:
     _default_proxy_url = "http://host.docker.internal:7890"
     _default_no_proxy = "127.0.0.1,localhost"
 
+    def _get_default_docker_image_name(self) -> str:
+        # 列出所有以 _DEFAULT_DOCKER_PREFIX 开头的镜像，选择最新的一个（因为命名是有规律的，是sandbox:yymmdd.x格式）
+        client = self._get_client()
+        images = client.images.list()
+        candidate_image_names: list[str] = []
+        for image in images:
+            for tag in image.tags:
+                if tag.startswith(_DEFAULT_DOCKER_PREFIX + ":"):
+                    candidate_image_names.append(tag)
+        if not candidate_image_names:
+            raise RuntimeError(
+                f"No Docker images found with prefix '{_DEFAULT_DOCKER_PREFIX}:'. "
+                "Please build the sandbox image first."
+            )
+        candidate_image_names.sort(reverse=True)
+        selected_tag = candidate_image_names[0]
+        self._logger.info(f"Selected Docker image '{selected_tag}' for sandbox.")
+        return selected_tag
+
     def __init__(
         self,
-        image_name: str,
+        image_name: Optional[str] = None,
         proxy_url: Optional[str] = None,
         no_proxy: Optional[str] = None,
         playwright_mcp_host_port_start: Optional[int] = None,
     ):
         self.client = self._get_client()
-        self.image_name = image_name
+        self.image_name = image_name or self._get_default_docker_image_name()
         self.proxy_url = proxy_url
         if self.proxy_url is None:
             self.proxy_url = os.environ.get(
@@ -65,7 +87,7 @@ class Sandbox:
 
         # 从镜像创建容器
         self.container: Container = self.client.containers.run(  # type: ignore
-            image_name,
+            self.image_name,
             detach=True,
             auto_remove=False,
             mem_limit="1g",
@@ -196,7 +218,7 @@ class Sandbox:
 
     def run_command(self, command: str) -> str:
         if self.bash_shell is None:
-            self.bash_shell = self.Shell(self.container.id) # type: ignore
+            self.bash_shell = self.Shell(self.container.id)  # type: ignore
         return self.bash_shell.send_command(command)
 
     def get_workdir(self) -> str:
