@@ -12,7 +12,7 @@ from typing import cast
 from urllib.parse import urlparse
 from typing import Optional
 from .terminal_output import handle_terminal_output
-from .. import get_local_ip
+from ..utils import get_local_ip
 
 _DEFAULT_DOCKER_PREFIX = "sandbox"
 
@@ -20,9 +20,9 @@ _DEFAULT_DOCKER_PREFIX = "sandbox"
 class Sandbox:
     _logger = logging.getLogger(__name__)
     _client = None
-    _playwright_mcp_container_port = 8931
-    _default_proxy_url = f"http://{get_local_ip()}:7890"
-    _default_no_proxy = "127.0.0.1,localhost"
+    _PLAYWRIGHT_MCP_CONTAINER_PORT = 8931
+    _DEFAULT_PROXY_URL = f"http://{get_local_ip()}:7890"
+    _DEFAULT_NO_PROXY = "127.0.0.1,localhost"
 
     def _get_default_docker_image_name(self) -> str:
         # 列出所有以 _DEFAULT_DOCKER_PREFIX 开头的镜像，选择最新的一个（因为命名是有规律的，是sandbox:yymmdd.x格式）
@@ -55,18 +55,18 @@ class Sandbox:
         self.proxy_url = proxy_url
         if self.proxy_url is None:
             self.proxy_url = os.environ.get(
-                "SANDBOX_PROXY_URL", self._default_proxy_url
+                "SANDBOX_PROXY_URL", self._DEFAULT_PROXY_URL
             )
         self.no_proxy = no_proxy
         if self.no_proxy is None:
-            self.no_proxy = os.environ.get("SANDBOX_NO_PROXY", self._default_no_proxy)
+            self.no_proxy = os.environ.get("SANDBOX_NO_PROXY", self._DEFAULT_NO_PROXY)
         self.playwright_mcp_host_port = None
         self.bash_shell: Optional["Sandbox.Shell"] = None
 
         environment = {
             "NO_PROXY": self.no_proxy,
             "no_proxy": self.no_proxy,
-            "PLAYWRIGHT_MCP_PORT": str(self._playwright_mcp_container_port),
+            "PLAYWRIGHT_MCP_PORT": str(self._PLAYWRIGHT_MCP_CONTAINER_PORT),
         }
         if self.proxy_url:
             environment.update(
@@ -90,13 +90,13 @@ class Sandbox:
             self.image_name,
             detach=True,
             auto_remove=False,
-            mem_limit="1g",
+            mem_limit="2g",
             network="bridge",
             user="sandbox",
             working_dir="/home/sandbox",
             read_only=False,
             ports={
-                f"{self._playwright_mcp_container_port}/tcp": ("127.0.0.1", None),
+                f"{self._PLAYWRIGHT_MCP_CONTAINER_PORT}/tcp": ("127.0.0.1", None),
             },  # type: ignore
             environment=environment,
             extra_hosts=extra_hosts or None,
@@ -128,7 +128,7 @@ class Sandbox:
         port_info = (
             self.container.attrs.get("NetworkSettings", {})
             .get("Ports", {})
-            .get(f"{self._playwright_mcp_container_port}/tcp")
+            .get(f"{self._PLAYWRIGHT_MCP_CONTAINER_PORT}/tcp")
         )
         if not port_info:
             raise RuntimeError("Playwright MCP port is not published.")
