@@ -12,7 +12,7 @@ from typing import cast
 from urllib.parse import urlparse
 from typing import Optional
 from .terminal_output import handle_terminal_output
-
+from .. import get_local_ip
 
 _DEFAULT_DOCKER_PREFIX = "sandbox"
 
@@ -21,7 +21,7 @@ class Sandbox:
     _logger = logging.getLogger(__name__)
     _client = None
     _playwright_mcp_container_port = 8931
-    _default_proxy_url = "http://host.docker.internal:7890"
+    _default_proxy_url = f"http://{get_local_ip()}:7890"
     _default_no_proxy = "127.0.0.1,localhost"
 
     def _get_default_docker_image_name(self) -> str:
