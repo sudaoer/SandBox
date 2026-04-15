@@ -15,6 +15,22 @@ from .terminal_output import handle_terminal_output
 from ..utils import get_local_ip
 
 _DEFAULT_DOCKER_PREFIX = "sandbox"
+_DEFAULT_DOCKER_MAX_POOL_SIZE = 128
+
+
+def _get_docker_max_pool_size() -> int:
+    raw_value = os.environ.get("SANDBOX_DOCKER_MAX_POOL_SIZE")
+    if raw_value is None:
+        return _DEFAULT_DOCKER_MAX_POOL_SIZE
+    try:
+        resolved = int(raw_value)
+    except ValueError:
+        return _DEFAULT_DOCKER_MAX_POOL_SIZE
+    return max(1, resolved)
+
+
+def build_docker_client():
+    return docker.from_env(max_pool_size=_get_docker_max_pool_size())
 
 
 class Sandbox:
@@ -112,7 +128,7 @@ class Sandbox:
             except Exception:
                 self._logger.exception("Failed to clean up sandbox after init failure")
             raise
-        print(
+        self._logger.info(
             "Sandbox created with container ID: "
             f"{self.container.id}, Playwright MCP: {self.playwright_mcp_url}"
         )
@@ -120,8 +136,12 @@ class Sandbox:
     @classmethod
     def _get_client(cls):
         if cls._client is None:
-            cls._client = docker.from_env()
+            cls._client = build_docker_client()
         return cls._client
+
+    @classmethod
+    def get_shared_client(cls):
+        return cls._get_client()
 
     def _resolve_playwright_mcp_url(self) -> str:
         self.container.reload()
