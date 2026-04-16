@@ -1,18 +1,22 @@
+import io
 import docker
 import logging
 import os
 import pexpect
 import shlex
 import socket
-import time
 import mimetypes
 import re
+import tarfile
+import time
 from docker.models.containers import Container  # 为了类型提示
+from pathlib import Path
+from typing import Optional
 from typing import cast
 from urllib.parse import urlparse
-from typing import Optional
-from .terminal_output import handle_terminal_output
+
 from ..utils import get_local_ip
+from .terminal_output import handle_terminal_output
 
 _DEFAULT_DOCKER_PREFIX = "sandbox"
 _DEFAULT_DOCKER_MAX_POOL_SIZE = 128
@@ -428,6 +432,24 @@ class Sandbox:
         if exit_code != 0:
             return f"Error writing file: {stderr}"
         return f"File '{abs_path}' written successfully."
+
+    def copy_file_from_sandbox(self, sandbox_path: str, target_path: str | Path) -> None:
+        if self.test_path(sandbox_path) != "file":
+            raise FileNotFoundError(f"Sandbox file not found: {sandbox_path}")
+
+        archive_stream, _ = self.container.get_archive(sandbox_path)
+        archive_bytes = b"".join(archive_stream)
+        resolved_target_path = Path(target_path)
+        with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:*") as tar:
+            members = [member for member in tar.getmembers() if member.isfile()]
+            if not members:
+                raise FileNotFoundError(f"No file found in archive for {sandbox_path}")
+            extracted = tar.extractfile(members[0])
+            if extracted is None:
+                raise FileNotFoundError(f"Failed to extract {sandbox_path}")
+            resolved_target_path.parent.mkdir(parents=True, exist_ok=True)
+            with resolved_target_path.open("wb") as fh:
+                fh.write(extracted.read())
 
     def kill(self):
         if self.bash_shell is not None:
