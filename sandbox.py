@@ -11,8 +11,8 @@ import mimetypes
 import re
 import tarfile
 import time
-from collections.abc import Iterable
-from docker.models.containers import Container  # 为了类型提示
+from collections.abc import Iterable, Mapping
+#from docker.models.containers import Container  # 为了类型提示
 from pathlib import Path, PurePosixPath
 from typing import IO, Optional, cast
 from urllib.parse import urlparse
@@ -75,7 +75,9 @@ class Sandbox:
         proxy_url: Optional[str] = None,
         no_proxy: Optional[str] = None,
         playwright_mcp_host_port_start: Optional[int] = None,
+        read_only_mounts: Mapping[str | Path, str] | None = None,
     ):
+        docker_volumes = self._normalize_read_only_mounts(read_only_mounts)
         self.client = self._get_client()
         self.image_name = image_name or self._get_default_docker_image_name()
         self.proxy_url = proxy_url
@@ -111,8 +113,18 @@ class Sandbox:
         if proxy_host == "host.docker.internal":
             extra_hosts["host.docker.internal"] = "host-gateway"
 
+        published_ports = cast(
+            dict[str, int | list[int] | tuple[str, int] | None],
+            {
+                f"{self._PLAYWRIGHT_MCP_CONTAINER_PORT}/tcp": (
+                    "127.0.0.1",
+                    None,
+                ),
+            },
+        )
+
         # 从镜像创建容器
-        self.container: Container = self.client.containers.run(  # type: ignore
+        self.container = self.client.containers.run(
             self.image_name,
             detach=True,
             auto_remove=False,
@@ -121,14 +133,12 @@ class Sandbox:
             user="sandbox",
             working_dir="/home/sandbox",
             read_only=False,
-            ports={
-                f"{self._PLAYWRIGHT_MCP_CONTAINER_PORT}/tcp": ("127.0.0.1", None),
-            },  # type: ignore
+            ports=published_ports,
             environment=environment,
             extra_hosts=extra_hosts or None,
+            volumes=docker_volumes,
         )
-        assert type(self.container) == Container  # type: ignore
-        assert self.container.id is not None
+
         try:
             self.playwright_mcp_url = self._resolve_playwright_mcp_url()
             self._wait_for_playwright_mcp()
@@ -293,6 +303,46 @@ class Sandbox:
         if not path.startswith("/"):
             raise ValueError(f"Sandbox path must be absolute: {path}")
 
+    @classmethod
+    def _normalize_read_only_mounts(
+        cls, read_only_mounts: Mapping[str | Path, str] | None
+    ) -> dict[str, dict[str, str]] | None:
+        if read_only_mounts is None:
+            return None
+
+        volumes: dict[str, dict[str, str]] = {}
+        sandbox_targets: set[str] = set()
+        for host_dir, sandbox_dir in read_only_mounts.items():
+            resolved_host_dir = Path(host_dir).expanduser().resolve(strict=False)
+            if not resolved_host_dir.exists():
+                raise FileNotFoundError(
+                    f"Host mount directory does not exist: {resolved_host_dir}"
+                )
+            if not resolved_host_dir.is_dir():
+                raise NotADirectoryError(
+                    f"Host mount path is not a directory: {resolved_host_dir}"
+                )
+
+            normalized_sandbox_dir = posixpath.normpath(sandbox_dir)
+            cls._require_absolute_sandbox_path(normalized_sandbox_dir)
+            if normalized_sandbox_dir in sandbox_targets:
+                raise ValueError(
+                    f"Sandbox mount target is duplicated: {normalized_sandbox_dir}"
+                )
+            sandbox_targets.add(normalized_sandbox_dir)
+
+            resolved_host_dir_str = str(resolved_host_dir)
+            if resolved_host_dir_str in volumes:
+                raise ValueError(
+                    f"Host mount directory is duplicated: {resolved_host_dir_str}"
+                )
+            volumes[resolved_host_dir_str] = {
+                "bind": normalized_sandbox_dir,
+                "mode": "ro",
+            }
+
+        return volumes or None
+
     @staticmethod
     def _archive_stream_to_bytes(archive_stream: Iterable[bytes]) -> bytes:
         return b"".join(archive_stream)
@@ -360,7 +410,10 @@ class Sandbox:
         resolved_target = posixpath.normpath(
             posixpath.join(cls._ARCHIVE_ROOT, link_base_dir, normalized_link_target)
         )
-        if posixpath.commonpath([resolved_target, cls._ARCHIVE_ROOT]) != cls._ARCHIVE_ROOT:
+        if (
+            posixpath.commonpath([resolved_target, cls._ARCHIVE_ROOT])
+            != cls._ARCHIVE_ROOT
+        ):
             raise ValueError(
                 "Archive link target escapes extraction root: "
                 f"{member_name} -> {link_target}"
@@ -368,21 +421,12 @@ class Sandbox:
         return normalized_link_target
 
     @classmethod
-    def _prepare_import_member(
-        cls, member: tarfile.TarInfo
-    ) -> tarfile.TarInfo | None:
+    def _prepare_import_member(cls, member: tarfile.TarInfo) -> tarfile.TarInfo | None:
         normalized_name = cls._sanitize_archive_member_name(member.name)
         if normalized_name is None:
             return None
-        if not (
-            member.isfile()
-            or member.isdir()
-            or member.issym()
-            or member.islnk()
-        ):
-            raise ValueError(
-                f"Unsupported archive member type for '{member.name}'."
-            )
+        if not (member.isfile() or member.isdir() or member.issym() or member.islnk()):
+            raise ValueError(f"Unsupported archive member type for '{member.name}'.")
 
         normalized_member = copy.copy(member)
         normalized_member.name = normalized_name
@@ -575,14 +619,18 @@ class Sandbox:
             return f"Error writing file: {stderr}"
         return f"File '{abs_path}' written successfully."
 
-    def extract_tar_to_sandbox(self, host_tar_path: str | Path, sandbox_dir: str) -> None:
+    def extract_tar_to_sandbox(
+        self, host_tar_path: str | Path, sandbox_dir: str
+    ) -> None:
         self._ensure_directory_exists_in_sandbox(sandbox_dir)
         archive_bytes = self._build_put_archive_payload(host_tar_path)
-        success = self.container.put_archive(sandbox_dir, archive_bytes)# type: ignore
+        success = self.container.put_archive(sandbox_dir, archive_bytes)  # type: ignore
         if not success:
             raise RuntimeError(f"Failed to extract archive into sandbox: {sandbox_dir}")
 
-    def copy_file_from_sandbox(self, sandbox_path: str, target_path: str | Path) -> None:
+    def copy_file_from_sandbox(
+        self, sandbox_path: str, target_path: str | Path
+    ) -> None:
         if self.test_path(sandbox_path) != "file":
             raise FileNotFoundError(f"Sandbox file not found: {sandbox_path}")
 
@@ -607,9 +655,7 @@ class Sandbox:
         if path_type == "not exist":
             raise FileNotFoundError(f"Sandbox directory not found: {sandbox_dir}")
         if path_type != "directory":
-            raise NotADirectoryError(
-                f"Sandbox path is not a directory: {sandbox_dir}"
-            )
+            raise NotADirectoryError(f"Sandbox path is not a directory: {sandbox_dir}")
 
         archive_bytes = self._get_archive_bytes(sandbox_dir)
         resolved_target_path = Path(target_path)

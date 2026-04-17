@@ -34,3 +34,34 @@ export SANDBOX_HTTPS_PROXY=http://<proxy-ip>:7890
 export SANDBOX_ALL_PROXY=socks5://<proxy-ip>:7890
 ./BackdoorDetector/SandBox/build_image.sh
 ```
+
+## Python 用法
+
+可以在创建 `Sandbox` 时把宿主机目录只读挂载到容器内指定目录：
+
+```python
+from BackdoorDetector.SandBox import Sandbox
+
+sandbox = Sandbox(
+    read_only_mounts={
+        "/home/user/dataset": "/mnt/dataset",
+    },
+)
+```
+
+也支持一次传多个挂载：
+
+```python
+from pathlib import Path
+
+from BackdoorDetector.SandBox import Sandbox
+
+sandbox = Sandbox(
+    read_only_mounts={
+        Path("/data/cwe"): "/mnt/cwe",
+        "/data/references": "/mnt/references",
+    },
+)
+```
+
+`read_only_mounts` 的 key 必须是宿主机上已存在的目录，value 必须是 sandbox 内的绝对路径，所有挂载都会以只读方式生效。
