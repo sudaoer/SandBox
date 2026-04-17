@@ -1,18 +1,20 @@
 import io
+import copy
 import docker
 import logging
 import os
 import pexpect
+import posixpath
 import shlex
 import socket
 import mimetypes
 import re
 import tarfile
 import time
+from collections.abc import Iterable
 from docker.models.containers import Container  # 为了类型提示
-from pathlib import Path
-from typing import Optional
-from typing import cast
+from pathlib import Path, PurePosixPath
+from typing import IO, Optional, cast
 from urllib.parse import urlparse
 
 from ..utils import get_local_ip
@@ -43,6 +45,10 @@ class Sandbox:
     _PLAYWRIGHT_MCP_CONTAINER_PORT = 8931
     _DEFAULT_PROXY_URL = f"http://{get_local_ip()}:7890"
     _DEFAULT_NO_PROXY = "127.0.0.1,localhost"
+    _ARCHIVE_ROOT = "/__sandbox_archive_root__"
+    _SANDBOX_UID = 1000
+    _SANDBOX_GID = 1000
+    _SANDBOX_USER = "sandbox"
 
     def _get_default_docker_image_name(self) -> str:
         # 列出所有以 _DEFAULT_DOCKER_PREFIX 开头的镜像，选择最新的一个（因为命名是有规律的，是sandbox:yymmdd.x格式）
@@ -282,6 +288,142 @@ class Sandbox:
             stderr,
         )
 
+    @staticmethod
+    def _require_absolute_sandbox_path(path: str) -> None:
+        if not path.startswith("/"):
+            raise ValueError(f"Sandbox path must be absolute: {path}")
+
+    @staticmethod
+    def _archive_stream_to_bytes(archive_stream: Iterable[bytes]) -> bytes:
+        return b"".join(archive_stream)
+
+    def _get_archive_bytes(self, sandbox_path: str) -> bytes:
+        archive_stream, _ = self.container.get_archive(sandbox_path)
+        return self._archive_stream_to_bytes(archive_stream)
+
+    def _ensure_directory_exists_in_sandbox(self, sandbox_dir: str) -> None:
+        self._require_absolute_sandbox_path(sandbox_dir)
+        path_type = self.test_path(sandbox_dir)
+        if path_type == "file":
+            raise NotADirectoryError(f"Sandbox path is not a directory: {sandbox_dir}")
+        if path_type == "directory":
+            return
+
+        exit_code, stdout, stderr = self.exec_command(
+            ["mkdir", "-p", sandbox_dir],
+            as_root=True,
+            raw_command=True,
+        )
+        if exit_code != 0:
+            raise RuntimeError(
+                f"Failed to create sandbox directory '{sandbox_dir}': "
+                f"{stderr or stdout}"
+            )
+
+    @classmethod
+    def _sanitize_archive_member_name(cls, member_name: str) -> str | None:
+        if not member_name:
+            raise ValueError("Archive member path must not be empty.")
+        if PurePosixPath(member_name).is_absolute():
+            raise ValueError(f"Archive member path must be relative: {member_name}")
+
+        parts = PurePosixPath(member_name).parts
+        if any(part == ".." for part in parts):
+            raise ValueError(
+                f"Archive member path must not contain '..': {member_name}"
+            )
+
+        normalized_parts = [part for part in parts if part not in ("", ".")]
+        if not normalized_parts:
+            return None
+        return posixpath.join(*normalized_parts)
+
+    @classmethod
+    def _sanitize_archive_link_target(
+        cls,
+        member_name: str,
+        link_target: str,
+        *,
+        is_symlink: bool,
+    ) -> str:
+        if not link_target:
+            raise ValueError(
+                f"Archive link target must not be empty for member '{member_name}'."
+            )
+        if PurePosixPath(link_target).is_absolute():
+            raise ValueError(
+                f"Archive link target must be relative: {member_name} -> {link_target}"
+            )
+
+        normalized_link_target = posixpath.normpath(link_target)
+        link_base_dir = posixpath.dirname(member_name) if is_symlink else ""
+        resolved_target = posixpath.normpath(
+            posixpath.join(cls._ARCHIVE_ROOT, link_base_dir, normalized_link_target)
+        )
+        if posixpath.commonpath([resolved_target, cls._ARCHIVE_ROOT]) != cls._ARCHIVE_ROOT:
+            raise ValueError(
+                "Archive link target escapes extraction root: "
+                f"{member_name} -> {link_target}"
+            )
+        return normalized_link_target
+
+    @classmethod
+    def _prepare_import_member(
+        cls, member: tarfile.TarInfo
+    ) -> tarfile.TarInfo | None:
+        normalized_name = cls._sanitize_archive_member_name(member.name)
+        if normalized_name is None:
+            return None
+        if not (
+            member.isfile()
+            or member.isdir()
+            or member.issym()
+            or member.islnk()
+        ):
+            raise ValueError(
+                f"Unsupported archive member type for '{member.name}'."
+            )
+
+        normalized_member = copy.copy(member)
+        normalized_member.name = normalized_name
+        normalized_member.uid = cls._SANDBOX_UID
+        normalized_member.gid = cls._SANDBOX_GID
+        normalized_member.uname = cls._SANDBOX_USER
+        normalized_member.gname = cls._SANDBOX_USER
+        if member.issym() or member.islnk():
+            normalized_member.linkname = cls._sanitize_archive_link_target(
+                normalized_name,
+                member.linkname,
+                is_symlink=member.issym(),
+            )
+        return normalized_member
+
+    @classmethod
+    def _build_put_archive_payload(cls, host_tar_path: str | Path) -> bytes:
+        archive_path = Path(host_tar_path)
+        tar_buffer = io.BytesIO()
+        with tarfile.open(archive_path, mode="r:*") as source_tar:
+            with tarfile.open(fileobj=tar_buffer, mode="w") as output_tar:
+                for member in source_tar.getmembers():
+                    normalized_member = cls._prepare_import_member(member)
+                    if normalized_member is None:
+                        continue
+
+                    fileobj: IO[bytes] | None = None
+                    if member.isfile():
+                        fileobj = source_tar.extractfile(member)
+                        if fileobj is None:
+                            raise FileNotFoundError(
+                                f"Failed to read archive member: {member.name}"
+                            )
+
+                    try:
+                        output_tar.addfile(normalized_member, fileobj=fileobj)
+                    finally:
+                        if fileobj is not None:
+                            fileobj.close()
+        return tar_buffer.getvalue()
+
     def test_path(self, path: str) -> str:
         exit_code, _, _ = self.exec_command(
             f'test -f "{path}"', as_root=True, raw_command=True
@@ -433,12 +575,18 @@ class Sandbox:
             return f"Error writing file: {stderr}"
         return f"File '{abs_path}' written successfully."
 
+    def extract_tar_to_sandbox(self, host_tar_path: str | Path, sandbox_dir: str) -> None:
+        self._ensure_directory_exists_in_sandbox(sandbox_dir)
+        archive_bytes = self._build_put_archive_payload(host_tar_path)
+        success = self.container.put_archive(sandbox_dir, archive_bytes)# type: ignore
+        if not success:
+            raise RuntimeError(f"Failed to extract archive into sandbox: {sandbox_dir}")
+
     def copy_file_from_sandbox(self, sandbox_path: str, target_path: str | Path) -> None:
         if self.test_path(sandbox_path) != "file":
             raise FileNotFoundError(f"Sandbox file not found: {sandbox_path}")
 
-        archive_stream, _ = self.container.get_archive(sandbox_path)
-        archive_bytes = b"".join(archive_stream)
+        archive_bytes = self._get_archive_bytes(sandbox_path)
         resolved_target_path = Path(target_path)
         with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:*") as tar:
             members = [member for member in tar.getmembers() if member.isfile()]
@@ -450,6 +598,24 @@ class Sandbox:
             resolved_target_path.parent.mkdir(parents=True, exist_ok=True)
             with resolved_target_path.open("wb") as fh:
                 fh.write(extracted.read())
+
+    def copy_directory_as_tar_from_sandbox(
+        self, sandbox_dir: str, target_path: str | Path
+    ) -> None:
+        self._require_absolute_sandbox_path(sandbox_dir)
+        path_type = self.test_path(sandbox_dir)
+        if path_type == "not exist":
+            raise FileNotFoundError(f"Sandbox directory not found: {sandbox_dir}")
+        if path_type != "directory":
+            raise NotADirectoryError(
+                f"Sandbox path is not a directory: {sandbox_dir}"
+            )
+
+        archive_bytes = self._get_archive_bytes(sandbox_dir)
+        resolved_target_path = Path(target_path)
+        resolved_target_path.parent.mkdir(parents=True, exist_ok=True)
+        with resolved_target_path.open("wb") as fh:
+            fh.write(archive_bytes)
 
     def kill(self):
         if self.bash_shell is not None:
