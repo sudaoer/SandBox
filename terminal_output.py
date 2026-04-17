@@ -115,9 +115,10 @@ def handle_terminal_output(text: str) -> str:
                     break
                 command = text[j]
                 raw_params = text[i + 2 : j]
+                cleaned_params = raw_params.lstrip("?")
                 params = (
-                    [int(part) if part else 0 for part in raw_params.split(";")]
-                    if raw_params
+                    [int(part) if part else 0 for part in cleaned_params.split(";")]
+                    if cleaned_params
                     else [0]
                 )
                 buffer.handle_csi(command, params)
