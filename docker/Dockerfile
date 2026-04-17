@@ -20,6 +20,7 @@ RUN apt update && apt install -y \
     cmake \
     g++ \
     clang \
+    cppcheck \
     python3 \
     python3-pip \
     python3-venv \
@@ -53,8 +54,10 @@ RUN apt update && apt install -y \
 
 RUN if [ -n "${HTTP_PROXY}" ]; then npm config set proxy "${HTTP_PROXY}"; fi && \
     if [ -n "${HTTPS_PROXY}" ]; then npm config set https-proxy "${HTTPS_PROXY}"; fi && \
-    npm install -g @playwright/mcp && \
+    npm install -g @playwright/mcp pyright && \
     npm cache clean --force
+
+RUN python3 -m pip install --break-system-packages bandit
 
 #创建python到python3的符号链接
 RUN ln -s /usr/bin/python3 /usr/bin/python
