@@ -3,6 +3,7 @@ from __future__ import annotations
 # pyright: strict
 
 import copy
+import gzip
 import io
 import posixpath
 import tarfile
@@ -260,3 +261,23 @@ def copy_directory_as_tar_from_sandbox(
 
     archive_bytes = get_archive_bytes(container, sandbox_dir)
     write_bytes_to_host(target_path, archive_bytes)
+
+
+def copy_directory_as_tar_gz_from_sandbox(
+    container: ArchiveContainer,
+    sandbox: SandboxCommandOps,
+    sandbox_dir: str,
+    target_path: str | Path,
+) -> None:
+    require_absolute_sandbox_path(sandbox_dir)
+    path_type = sandbox.test_path(sandbox_dir)
+    if path_type == "not exist":
+        raise FileNotFoundError(f"Sandbox directory not found: {sandbox_dir}")
+    if path_type != "directory":
+        raise NotADirectoryError(f"Sandbox path is not a directory: {sandbox_dir}")
+    archive_stream, _ = container.get_archive(sandbox_dir)
+    resolved_target_path = Path(target_path)
+    resolved_target_path.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(resolved_target_path, "wb") as gz:
+        for chunk in archive_stream:
+            gz.write(chunk)

@@ -19,6 +19,7 @@ from .archive_utils import (
     DEFAULT_SANDBOX_UID,
     DEFAULT_SANDBOX_USER,
     copy_directory_as_tar_from_sandbox as copy_directory_as_tar_from_container,
+    copy_directory_as_tar_gz_from_sandbox as copy_directory_as_tar_gz_from_container,
     copy_file_from_sandbox as copy_file_from_container,
     extract_tar_to_sandbox as extract_tar_into_container,
     normalize_read_only_mounts,
@@ -335,6 +336,16 @@ class Sandbox:
         self, sandbox_dir: str, target_path: str | Path
     ) -> None:
         copy_directory_as_tar_from_container(
+            self.container,
+            self,
+            sandbox_dir,
+            target_path,
+        )
+
+    def copy_directory_as_tar_gz_from_sandbox(
+        self, sandbox_dir: str, target_path: str | Path
+    ) -> None:
+        copy_directory_as_tar_gz_from_container(
             self.container,
             self,
             sandbox_dir,
