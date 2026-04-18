@@ -8,6 +8,11 @@ from collections.abc import Mapping
 from pathlib import Path
 from docker import DockerClient
 from ..utils import get_local_ip
+from ..ConfigMgr.configMgr import (
+    get_proxy_port,
+    get_no_proxy,
+    get_sandbox_docker_image_prefix,
+)
 from .archive_utils import (
     DEFAULT_ARCHIVE_ROOT,
     DEFAULT_SANDBOX_GID,
@@ -19,7 +24,6 @@ from .archive_utils import (
     normalize_read_only_mounts,
 )
 from .docker_runtime import (
-    DEFAULT_DOCKER_PREFIX,
     build_docker_client,
     create_sandbox_container,
     get_default_docker_image_name,
@@ -33,19 +37,23 @@ class Sandbox:
     _logger = logging.getLogger(__name__)
     _client: DockerClient | None = None
     _PLAYWRIGHT_MCP_CONTAINER_PORT = 8931
-    _DEFAULT_PROXY_URL = f"http://{get_local_ip()}:7890"
-    _DEFAULT_NO_PROXY = "127.0.0.1,localhost"
-    _DEFAULT_DOCKER_PREFIX = DEFAULT_DOCKER_PREFIX
     _ARCHIVE_ROOT = DEFAULT_ARCHIVE_ROOT
     _SANDBOX_UID = DEFAULT_SANDBOX_UID
     _SANDBOX_GID = DEFAULT_SANDBOX_GID
     _SANDBOX_USER = DEFAULT_SANDBOX_USER
 
+    @staticmethod
+    def _default_proxy_url() -> str | None:
+        port = get_proxy_port()
+        if port is None:
+            return None
+        return f"http://{get_local_ip()}:{port}"
+
     def _get_default_docker_image_name(self) -> str:
         return get_default_docker_image_name(
             self._get_client(),
             self._logger,
-            image_prefix=self._DEFAULT_DOCKER_PREFIX,
+            image_prefix=get_sandbox_docker_image_prefix(),
         )
 
     def __init__(
@@ -62,12 +70,14 @@ class Sandbox:
         self.image_name = image_name or self._get_default_docker_image_name()
         self.proxy_url = proxy_url
         if self.proxy_url is None:
-            self.proxy_url = os.environ.get(
-                "SANDBOX_PROXY_URL", self._DEFAULT_PROXY_URL
-            )
+            self.proxy_url = os.environ.get("SANDBOX_PROXY_URL")
+        if self.proxy_url is None:
+            self.proxy_url = self._default_proxy_url()
         self.no_proxy = no_proxy
         if self.no_proxy is None:
-            self.no_proxy = os.environ.get("SANDBOX_NO_PROXY", self._DEFAULT_NO_PROXY)
+            self.no_proxy = os.environ.get("SANDBOX_NO_PROXY")
+        if self.no_proxy is None:
+            self.no_proxy = get_no_proxy()
         self.playwright_mcp_host = "127.0.0.1"
         self.playwright_mcp_host_port: int | None = None
         self.bash_shell: SandboxShell | None = None

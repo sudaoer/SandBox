@@ -12,8 +12,12 @@ from urllib.parse import urlparse
 
 import docker
 
-DEFAULT_DOCKER_PREFIX = "sandbox"
-DEFAULT_DOCKER_MAX_POOL_SIZE = 128
+from ..ConfigMgr.configMgr import (
+    get_sandbox_max_pool_size,
+    get_sandbox_mem_limit,
+)
+
+_DEFAULT_DOCKER_PREFIX = "sandbox"
 
 DockerPortBinding = int | list[int] | tuple[str, int] | None
 DockerPortBindings = dict[str, DockerPortBinding]
@@ -37,13 +41,12 @@ class PlaywrightMcpEndpoint:
 
 def get_docker_max_pool_size() -> int:
     raw_value = os.environ.get("SANDBOX_DOCKER_MAX_POOL_SIZE")
-    if raw_value is None:
-        return DEFAULT_DOCKER_MAX_POOL_SIZE
-    try:
-        resolved = int(raw_value)
-    except ValueError:
-        return DEFAULT_DOCKER_MAX_POOL_SIZE
-    return max(1, resolved)
+    if raw_value is not None:
+        try:
+            return max(1, int(raw_value))
+        except ValueError:
+            pass
+    return get_sandbox_max_pool_size()
 
 
 from docker import DockerClient
@@ -57,7 +60,7 @@ def get_default_docker_image_name(
     client: DockerClient,
     logger: logging.Logger,
     *,
-    image_prefix: str = DEFAULT_DOCKER_PREFIX,
+    image_prefix: str = _DEFAULT_DOCKER_PREFIX,
 ) -> str:
     candidate_image_names: list[str] = []
     for image in client.images.list():
@@ -127,7 +130,7 @@ def create_sandbox_container(
         image=image_name,
         detach=True,
         auto_remove=False,
-        mem_limit="2g",
+        mem_limit=get_sandbox_mem_limit(),
         network="bridge",
         user="sandbox",
         working_dir="/home/sandbox",
