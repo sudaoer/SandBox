@@ -65,7 +65,8 @@ def get_default_docker_image_name(
     candidate_image_names: list[str] = []
     for image in client.images.list():
         for tag in image.tags:
-            if tag.startswith(image_prefix + ":"):
+            #如果以指定前缀开头且冒号后面第一个是数字
+            if tag.startswith(image_prefix + ":") and len(tag) > len(image_prefix) + 1 and tag[len(image_prefix) + 1].isdigit():
                 candidate_image_names.append(tag)
     if not candidate_image_names:
         raise RuntimeError(
