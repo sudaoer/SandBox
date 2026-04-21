@@ -21,6 +21,7 @@ _DEFAULT_DOCKER_PREFIX = "sandbox"
 
 DockerPortBinding = int | list[int] | tuple[str, int] | None
 DockerPortBindings = dict[str, DockerPortBinding]
+DockerCommand = list[str] | str
 
 
 class ExecCommand(Protocol):
@@ -83,13 +84,14 @@ def build_container_environment(
     proxy_url: str | None,
     no_proxy: str,
     *,
-    playwright_mcp_container_port: int,
+    playwright_mcp_container_port: int | None,
 ) -> dict[str, str]:
     environment = {
         "NO_PROXY": no_proxy,
         "no_proxy": no_proxy,
-        "PLAYWRIGHT_MCP_PORT": str(playwright_mcp_container_port),
     }
+    if playwright_mcp_container_port is not None:
+        environment["PLAYWRIGHT_MCP_PORT"] = str(playwright_mcp_container_port)
     if proxy_url:
         environment.update(
             {
@@ -112,8 +114,18 @@ def build_extra_hosts(proxy_url: str | None) -> dict[str, str] | None:
     return extra_hosts or None
 
 
-def build_published_ports(playwright_mcp_container_port: int) -> DockerPortBindings:
+def build_published_ports(
+    playwright_mcp_container_port: int | None,
+) -> DockerPortBindings | None:
+    if playwright_mcp_container_port is None:
+        return None
     return {f"{playwright_mcp_container_port}/tcp": None}
+
+
+def build_container_command(*, start_playwright: bool) -> DockerCommand | None:
+    if start_playwright:
+        return None
+    return ["/bin/bash", "-lc", "exec sleep infinity"]
 
 
 from docker.models.containers import Container
@@ -126,9 +138,39 @@ def create_sandbox_container(
     no_proxy: str,
     playwright_mcp_container_port: int,
     volumes: dict[str, dict[str, str]] | None,
+    start_playwright: bool = True,
 ) -> Container:
+    published_ports = build_published_ports(
+        playwright_mcp_container_port if start_playwright else None
+    )
+    command = build_container_command(start_playwright=start_playwright)
+    environment = build_container_environment(
+        proxy_url,
+        no_proxy,
+        playwright_mcp_container_port=(
+            playwright_mcp_container_port if start_playwright else None
+        ),
+    )
+    extra_hosts = build_extra_hosts(proxy_url)
+
+    if command is None:
+        return client.containers.run(
+            image_name,
+            detach=True,
+            auto_remove=False,
+            mem_limit=get_sandbox_mem_limit(),
+            network="bridge",
+            user="sandbox",
+            working_dir="/home/sandbox",
+            read_only=False,
+            ports=published_ports,
+            environment=environment,
+            extra_hosts=extra_hosts,
+            volumes=volumes,
+        )
+
     return client.containers.run(
-        image=image_name,
+        image_name,
         detach=True,
         auto_remove=False,
         mem_limit=get_sandbox_mem_limit(),
@@ -136,14 +178,11 @@ def create_sandbox_container(
         user="sandbox",
         working_dir="/home/sandbox",
         read_only=False,
-        ports=build_published_ports(playwright_mcp_container_port),
-        environment=build_container_environment(
-            proxy_url,
-            no_proxy,
-            playwright_mcp_container_port=playwright_mcp_container_port,
-        ),
-        extra_hosts=build_extra_hosts(proxy_url),
+        ports=published_ports,
+        environment=environment,
+        extra_hosts=extra_hosts,
         volumes=volumes,
+        command=command,
     )
 
 

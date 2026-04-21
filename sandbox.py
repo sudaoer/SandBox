@@ -63,6 +63,7 @@ class Sandbox:
         proxy_url: str | None = None,
         no_proxy: str | None = None,
         playwright_mcp_host_port_start: int | None = None,
+        start_playwright: bool = True,
         read_only_mounts: Mapping[str | Path, str] | None = None,
     ) -> None:
         _ = playwright_mcp_host_port_start
@@ -79,8 +80,10 @@ class Sandbox:
             self.no_proxy = os.environ.get("SANDBOX_NO_PROXY")
         if self.no_proxy is None:
             self.no_proxy = get_no_proxy()
+        self.playwright_enabled = start_playwright
         self.playwright_mcp_host = "127.0.0.1"
         self.playwright_mcp_host_port: int | None = None
+        self.playwright_mcp_url: str | None = None
         self.bash_shell: SandboxShell | None = None
 
         self.container = create_sandbox_container(
@@ -90,20 +93,23 @@ class Sandbox:
             no_proxy=self.no_proxy,
             playwright_mcp_container_port=self._PLAYWRIGHT_MCP_CONTAINER_PORT,
             volumes=docker_volumes,
+            start_playwright=self.playwright_enabled,
         )
 
         try:
-            self.playwright_mcp_url = self._resolve_playwright_mcp_url()
-            self._wait_for_playwright_mcp()
+            if self.playwright_enabled:
+                self.playwright_mcp_url = self._resolve_playwright_mcp_url()
+                self._wait_for_playwright_mcp()
         except Exception:
             try:
                 self.container.remove(force=True)
             except Exception:
                 self._logger.exception("Failed to clean up sandbox after init failure")
             raise
+        playwright_state = self.playwright_mcp_url or "disabled"
         self._logger.info(
             "Sandbox created with container ID: "
-            f"{self.container.id}, Playwright MCP: {self.playwright_mcp_url}"
+            f"{self.container.id}, Playwright MCP: {playwright_state}"
         )
 
     @classmethod
@@ -367,4 +373,6 @@ class Sandbox:
         return self.container.short_id
 
     def get_playwright_mcp_url(self) -> str:
+        if self.playwright_mcp_url is None:
+            raise RuntimeError("Playwright MCP is disabled for this sandbox.")
         return self.playwright_mcp_url
