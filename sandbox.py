@@ -85,6 +85,7 @@ class Sandbox:
         self.playwright_mcp_host_port: int | None = None
         self.playwright_mcp_url: str | None = None
         self.bash_shell: SandboxShell | None = None
+        self._shells: list[SandboxShell] = []
 
         self.container = create_sandbox_container(
             self.client,
@@ -141,11 +142,46 @@ class Sandbox:
             timeout=timeout,
         )
 
-    def run_command(self, command: str) -> str:
+    def _ensure_shell_tracking_state(self) -> list[SandboxShell]:
+        if not hasattr(self, "bash_shell"):
+            self.bash_shell = None
+        if not hasattr(self, "_shells"):
+            self._shells = []
+
+        default_shell = self.bash_shell
+        if default_shell is not None and default_shell not in self._shells:
+            self._shells.append(default_shell)
+        return self._shells
+
+    def _unregister_shell(self, shell: SandboxShell) -> None:
+        shells = self._ensure_shell_tracking_state()
+        if shell in shells:
+            shells.remove(shell)
+        if self.bash_shell is shell:
+            self.bash_shell = None
+
+    def create_shell(self) -> SandboxShell:
         assert self.container.id is not None, "Sandbox container is not initialized."
+        shell = SandboxShell(
+            self.container.id,
+            owner=self,
+            unregister_callback=self._unregister_shell,
+        )
+        shells = self._ensure_shell_tracking_state()
+        shells.append(shell)
+        return shell
+
+    def get_default_shell(self) -> SandboxShell:
+        self._ensure_shell_tracking_state()
         if self.bash_shell is None:
-            self.bash_shell = SandboxShell(self.container.id)
-        return self.bash_shell.send_command(command)
+            self.bash_shell = self.create_shell()
+        return self.bash_shell
+
+    def list_shells(self) -> tuple[SandboxShell, ...]:
+        return tuple(self._ensure_shell_tracking_state())
+
+    def run_command(self, command: str) -> str:
+        return self.get_default_shell().send_command(command)
 
     def get_workdir(self) -> str:
         return self.run_command("pwd")
@@ -359,13 +395,13 @@ class Sandbox:
         )
 
     def kill(self) -> None:
-        if self.bash_shell is not None:
+        for shell in tuple(self.list_shells()):
             try:
-                self.bash_shell.close()
+                shell.close()
             except Exception:
                 self._logger.exception("Failed to close sandbox shell cleanly")
-            finally:
-                self.bash_shell = None
+        self.bash_shell = None
+        self._ensure_shell_tracking_state().clear()
         self.container.kill()
         self.container.remove()
 

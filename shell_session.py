@@ -1,6 +1,9 @@
 # pyright: strict
 
+from __future__ import annotations
+
 import logging
+from collections.abc import Callable
 from typing import Any, cast
 import pexpect
 from .terminal_output import handle_terminal_output
@@ -10,9 +13,17 @@ class SandboxShell:
     _logger = logging.getLogger(__name__)
     PROMPT = "__PROMPT__"
 
-    def __init__(self, container_id: str) -> None:
+    def __init__(
+        self,
+        container_id: str,
+        owner: object | None = None,
+        unregister_callback: Callable[[SandboxShell], None] | None = None,
+    ) -> None:
         self.container_id = container_id
         self.container_short_id = container_id[:12]
+        self.owner = owner
+        self._unregister_callback = unregister_callback
+        self._closed = False
         self.child: Any = pexpect.spawn(
             f"docker exec -it {self.container_id} /bin/bash -i",
             encoding="utf-8",
@@ -48,4 +59,11 @@ class SandboxShell:
         return handle_terminal_output(result).strip()
 
     def close(self) -> None:
-        self.child.close(force=True)
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self.child.close(force=True)
+        finally:
+            if self._unregister_callback is not None:
+                self._unregister_callback(self)
