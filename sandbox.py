@@ -227,16 +227,41 @@ class Sandbox:
             return "directory"
         return "not exist"
 
-    def read_file(self, file_path: str, offset: int, lmt: int) -> str:
+    def read_file(
+        self,
+        file_path: str,
+        offset: int,
+        lmt: int,
+        timeout_s: int | None = None,
+    ) -> str:
         path_type = self.test_path(file_path)
         if path_type == "not exist":
             return "Error: File does not exist."
         if path_type == "directory":
             return "Error: Path is a directory, not a file."
 
+        read_command = f"tail -n +{offset} -- {shlex.quote(file_path)} | head -n {lmt}"
+        command: str | list[str]
+        raw_command = False
+        if timeout_s is not None:
+            command = [
+                "timeout",
+                str(timeout_s),
+                "bash",
+                "-lc",
+                read_command,
+            ]
+            raw_command = True
+        else:
+            command = read_command
+
         exit_code, stdout, stderr = self.exec_command(
-            f'tail -n +{offset} "{file_path}" | head -n {lmt}', as_root=True
+            command,
+            as_root=True,
+            raw_command=raw_command,
         )
+        if timeout_s is not None and exit_code == 124:
+            return f"Error: reading file timed out after {timeout_s}s."
         if exit_code != 0:
             return f"Error reading file: {stderr}"
         return stdout
