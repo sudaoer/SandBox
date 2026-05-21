@@ -12,6 +12,7 @@ from .terminal_output import handle_terminal_output
 class SandboxShell:
     _logger = logging.getLogger(__name__)
     PROMPT = "__PROMPT__"
+    COMMAND_TIMEOUT_S = 300
 
     def __init__(
         self,
@@ -49,7 +50,26 @@ class SandboxShell:
     def send_command(self, command: str) -> str:
         self.clear_buffer()
         self.child.sendline(command)
-        self.child.expect(self.PROMPT, timeout=300)
+        try:
+            self.child.expect(self.PROMPT, timeout=self.COMMAND_TIMEOUT_S)
+        except pexpect.exceptions.TIMEOUT as exc:
+            captured = self.child.before
+            if captured is None:
+                captured = ""
+            captured = cast(str, captured)
+            self._logger.warning(
+                "Sandbox shell command timed out waiting for prompt | "
+                "container=%s command=%r last_output=%r",
+                self.container_short_id,
+                command,
+                captured[-500:],
+            )
+            self.close()
+            raise TimeoutError(
+                "Sandbox command timed out waiting for the shell prompt "
+                f"after {self.COMMAND_TIMEOUT_S}s. "
+                f"Last output: {handle_terminal_output(captured).strip()[-500:]}"
+            ) from exc
         result = self.child.before
         if result is None:
             result = ""
